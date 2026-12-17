@@ -1,0 +1,26 @@
+variable,category,acs_pct,acs_table,universe
+Age,18–24,11.6,B01001,US adults 18+
+Age,25–34,17.3,B01001,US adults 18+
+Age,35–44,17.1,B01001,US adults 18+
+Age,45–54,15.5,B01001,US adults 18+
+Age,55–64,16.0,B01001,US adults 18+
+Age,65+,22.6,B01001,US adults 18+
+Gender,Female,51.0,B01001,US adults 18+
+Gender,Male,49.0,B01001,US adults 18+
+Race/ethnicity,White,57.1,B03002,Total population (non-Hispanic White alone)
+Race/ethnicity,Black,11.8,B03002,Total population (non-Hispanic Black alone)
+Race/ethnicity,Asian,5.9,B03002,Total population (non-Hispanic Asian alone)
+Race/ethnicity,Hispanic/Latino/a,19.4,B03002,"Total population (Hispanic or Latino, any race)"
+Race/ethnicity,Multiracial,4.4,B03002,Total population (non-Hispanic two or more races)
+Race/ethnicity,Other,1.3,B03002,"Total population (non-Hispanic AIAN, NHPI, or other race alone)"
+Education,High school or less,36.1,B15003,US adults 25+
+Education,Some college,18.9,B15003,US adults 25+
+Education,Associate degree,8.8,B15003,US adults 25+
+Education,Bachelor's degree,21.8,B15003,US adults 25+
+Education,Graduate degree,14.3,B15003,US adults 25+
+Household income,<$25k,15.2,B19001,US households
+Household income,$25–50k,17.1,B19001,US households
+Household income,$50–75k,16.1,B19001,US households
+Household income,$75–100k,12.7,B19001,US households
+Household income,$100–150k,17.4,B19001,US households
+Household income,$150k+,21.5,B19001,US households

@@ -1,0 +1,984 @@
+---
+title: "03. Environmental Framing: Manuscript & Supplement Figures"
+author: "Shaye"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+    code_folding: show
+    toc: true
+    toc_float: true
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+# Overview
+
+Generates all manuscript and supplement figures to
+`figures/`:
+
+\- **Figure 1 (`fig1_design`):** 3 x 2 + 1 factorial design with n's,
+frame content summaries, shared behavior-specific tip, and control
+group.
+
+\- **Figure 2 (`fig2_effects_vs_control`):** Primary H1 effects (Likert
+distribution for likelihood + % committing with 95% HC1 CIs; stars
+reflect **Dunnett-adjusted** confirmatory $p$-values and stars.
+
+\- **Figure 3 (`fig3_locus_income`):** Merged two-panel moderation
+figure (**a:** Locus of control on perceived ability [H3,
+non-exploratory; **Holm-adjusted** stars]; **b:** Household income on
+commitment [exploratory; **uncorrected** stars]), using `Equivalencies`
+= solid line and `Numbers` = dashed line across the three referent
+columns.
+
+\- **Figure 4 (`fig4_heavy_users_by_condition`):** Exploratory
+heavy-user effects by condition (GAM curves + heaviest-third contrasts,
+`Equivalencies` = solid, `Numbers` = dashed, **uncorrected** stars).
+
+\- **Figure C.1 (`figC1_worst_behavior`):** Distribution of assigned
+focal ("worst") behaviors (`N = 1,535`).
+
+\- **Figure C.2 (`figC2_effects_by_behavior`):** Exploratory likelihood
+means and commitment percentages with **95% HC1 confidence intervals**
+by frame and focal behavior (**uncorrected** HC1 stars).
+
+\- **Figure D.2 (`figD2_heavy_users_by_activity`):** Exploratory
+heavy-user effects by focal behavior (`Any frame - Control`,
+**uncorrected** stars).
+
+```{r setup, include=FALSE}
+rm(list = ls())
+options(scipen = 1, digits = 3)
+
+local({
+  target <- "scripts/03_figures.Rmd"
+  p <- tryCatch(as.character(knitr::current_input(dir = TRUE)), error = function(e) character(0))
+  if (length(p) != 1L || !nzchar(p) || basename(p) != basename(target)) {
+    p <- tryCatch(as.character(rstudioapi::getSourceEditorContext()$path), error = function(e) character(0))
+  }
+  if (length(p) != 1L || !nzchar(p) || basename(p) != basename(target)) {
+    p <- tryCatch(as.character(rstudioapi::getActiveDocumentContext()$path), error = function(e) character(0))
+  }
+  if (length(p) == 1L && nzchar(p) && file.exists(p) && basename(p) == basename(target)) {
+    setwd(dirname(normalizePath(p, mustWork = FALSE)))
+  }
+  here::i_am(target)
+})
+
+knitr::opts_knit$set(root.dir = here::here())
+
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  comment = "",
+  fig.width = 7.2,
+  fig.height = 5
+)
+
+# Package versions pinned to CRAN as of 2026-12-10
+Sys.setenv(TAR = "internal") # groundhog cannot unpack into "~" with system tar
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+pacman::p_load(groundhog)
+suppressPackageStartupMessages({
+  groundhog.library(c("tidyverse", "patchwork", "sandwich", "emmeans", "lmtest", "here", "mgcv"), "2026-12-10")
+  library(MASS, include.only = "mvrnorm")
+})
+
+col_ref <- c(
+  "American comparison" = "#2F6DB5",
+  "Collective impact"   = "#2A9D78",
+  "Individual impact"   = "#D0632F",
+  "Control"             = "#8C959F"
+)
+col_ref_light <- c(
+  "American comparison" = "#9AB8DE",
+  "Collective impact"   = "#95D1BE",
+  "Individual impact"   = "#E7AE92",
+  "Control"             = "#C5CBD1"
+)
+col_axis <- "#B8BFC6"
+fig_width <- 174 / 25.4 # double-column width in inches (174 mm)
+
+theme_pub <- theme_classic(base_size = 8) +
+  theme(
+    axis.line = element_line(colour = col_axis, linewidth = 0.35),
+    axis.ticks = element_line(colour = col_axis, linewidth = 0.35),
+    axis.text = element_text(colour = "black"),
+    strip.background = element_blank(),
+    strip.placement = "outside",
+    strip.text.y.left = element_text(angle = 0, hjust = 1, face = "bold"),
+    panel.spacing.y = unit(0, "pt"),
+    plot.tag = element_text(face = "bold", size = 10),
+    legend.position = "none"
+  )
+
+stars <- function(p) case_when(p < .001 ~ "***", p < .01 ~ "**", p < .05 ~ "*", TRUE ~ "")
+
+pdf_device <- tryCatch(
+  {
+    tmp <- tempfile(fileext = ".pdf")
+    grDevices::cairo_pdf(tmp)
+    grDevices::dev.off()
+    unlink(tmp)
+    cairo_pdf
+  },
+  warning = function(w) "pdf",
+  error = function(e) "pdf"
+)
+save_fig <- function(plot, name, height_mm, width_in = fig_width) {
+  fig_dir <- here::here("figures")
+  dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+  ggsave(file.path(fig_dir, paste0(name, ".pdf")), plot,
+    width = width_in, height = height_mm / 25.4, device = pdf_device
+  )
+  ggsave(file.path(fig_dir, paste0(name, ".png")), plot,
+    width = width_in, height = height_mm / 25.4, dpi = 600, bg = "white"
+  )
+}
+
+data_file <- here::here("data", "processed", "df_trim.rds")
+if (file.exists(data_file)) {
+  df_trim <- readRDS(data_file)
+} else {
+  rdata_fallback <- here::here("data", "processed", ".RData")
+  if (!file.exists(rdata_fallback)) {
+    stop("Missing data/processed/df_trim.rds. Knit 01_cleaning.Rmd first.")
+  }
+  e <- new.env(parent = emptyenv())
+  load(rdata_fallback, envir = e)
+  df_trim <- e$df_trim
+}
+
+df <- df_trim %>%
+  ungroup() %>%
+  mutate(
+    Condition_Frame = relevel(factor(Condition_Frame), ref = "Control"),
+    referent = case_when(
+      grepl("American", Condition_Frame) ~ "American comparison",
+      grepl("Collective", Condition_Frame) ~ "Collective impact",
+      grepl("Individual", Condition_Frame) ~ "Individual impact",
+      TRUE ~ "Control"
+    ),
+    analog = case_when(
+      grepl("Equivalencies", Condition_Frame) ~ "Equivalencies",
+      grepl("Numbers", Condition_Frame) ~ "Numbers",
+      TRUE ~ "No message"
+    ),
+    referent = factor(referent, levels = names(col_ref)),
+    analog = factor(analog, levels = c("Equivalencies", "Numbers", "No message"))
+  )
+
+conditions <- df %>% distinct(Condition_Frame, referent, analog)
+```
+
+# Figure 1: Study Design
+
+```{r fig1 design, fig.width = 7.5, fig.height = 4.8}
+design <- df %>%
+  count(Condition_Frame, referent, analog) %>%
+  filter(referent != "Control") %>%
+  mutate(
+    x = ifelse(analog == "Numbers", 1.35, 3.15),
+    y = case_when(
+      referent == "American comparison" ~ 3,
+      referent == "Collective impact" ~ 2,
+      referent == "Individual impact" ~ 1
+    )
+  )
+
+n_control <- sum(df$Condition_Frame == "Control")
+
+message_copy <- c(
+  "American Comparison + Numbers"       = "Your annual emissions\nvs. a typical American\n(lb CO\u2082/year)",
+  "American Comparison + Equivalencies" = "Your annual emissions\nvs. a typical American\n(gal gasoline/year)",
+  "Collective + Numbers"                = "If every American reduced\nthis behavior: annual CO\u2082\navoided (lb/year)",
+  "Collective + Equivalencies"          = "If every American reduced\nthis behavior: annual CO\u2082\navoided (gal gasoline/year)",
+  "Individual + Numbers"                = "If you reduced this behavior:\nannual CO\u2082 avoided\n(lb/year)",
+  "Individual + Equivalencies"          = "If you reduced this behavior:\nannual CO\u2082 avoided\n(gal gasoline/year)"
+)
+design <- design %>%
+  mutate(message = unname(message_copy[as.character(Condition_Frame)]))
+stopifnot(!anyNA(design$message))
+
+col_labels <- c("Raw numbers\npounds of CO\u2082", "Equivalencies\ngallons of gasoline")
+
+fig1 <- ggplot(design, aes(x = x, y = y)) +
+  geom_tile(aes(fill = referent, alpha = analog), width = 1.68, height = 0.9) +
+  geom_text(aes(label = paste0(message, "\n(n = ", n, ")")), size = 2.25, lineheight = 0.95) +
+  annotate("tile", x = 5.35, y = 2, width = 1.85, height = 2.8, fill = "grey93") +
+  annotate("text",
+    x = 5.35, y = 2, size = 2.35, lineheight = 0.98,
+    label = "+ Same behavior-specific\ngreen tip in all six frames\n\nExamples: meatless Monday;\ntravel by eco-friendly mode;\n10-minute shower alarm;\nbackyard/countertop compost"
+  ) +
+  annotate("tile", x = 2.25, y = 0, width = 3.78, height = 0.72, fill = "grey88") +
+  annotate("text",
+    x = 2.25, y = 0, size = 2.55,
+    label = paste0("Control: no environmental feedback (n = ", n_control, ")")
+  ) +
+  scale_fill_manual(values = col_ref) +
+  scale_alpha_manual(values = c("Numbers" = 0.3, "Equivalencies" = 0.7)) +
+  scale_x_continuous(breaks = c(1.35, 3.15), labels = col_labels, position = "top") +
+  scale_y_continuous(
+    breaks = c(0, 1, 2, 3),
+    labels = c("Control", "Individual impact", "Collective impact", "American comparison")
+  ) +
+  coord_cartesian(xlim = c(0.2, 6.35), ylim = c(-0.42, 3.55), expand = FALSE, clip = "off") +
+  labs(
+    x = NULL, y = NULL,
+    caption = paste0(
+      "Example (driving): 1 fewer trip/week = up to 608 lb CO\u2082/yr or 31 gal gasoline/yr; ",
+      "if every American did so = 182B lb CO\u2082/yr or 9.3B gal/yr.\n",
+      "American comparison showed own annual emissions vs. typical American (12,926 lb CO\u2082 or 660 gal/yr). "
+    )
+  ) +
+  theme_pub +
+  theme(
+    axis.line = element_blank(), axis.ticks = element_blank(),
+    axis.text.y = element_text(hjust = 1, lineheight = 0.95, face = "bold"),
+    axis.text.x.top = element_text(face = "bold", lineheight = 0.95),
+    plot.caption = element_text(size = 6.0, colour = "#57606A", hjust = 0, lineheight = 1.1),
+    plot.margin = margin(6, 10, 8, 8)
+  )
+
+save_fig(fig1, "fig1_design", height_mm = 122, width_in = 190 / 25.4)
+fig1
+```
+
+# Figure 2: Confirmatory H1 Effects vs. Control (Adjusted Stars)
+
+Reproduces the selected two-panel diverging Likert (a) + % committing
+(b) design directly from the fitted HC1 models, using
+**Dunnett-adjusted** *p*-values for confirmatory H1 likelihood
+(`p_dunnett = .0467` → `*`) and commitment (`p_dunnett = .0424` → `*`).
+
+```{r fig2 effects, fig.width = 7.0, fig.height = 4.2}
+m_lik <- lm(Change_Likely ~ Condition_Frame, data = df)
+m_com <- glm(Commit ~ Condition_Frame, data = df, family = binomial)
+
+dn_lik <- emmeans(m_lik, ~Condition_Frame, vcov. = vcovHC(m_lik, type = "HC1")) %>%
+  contrast(method = "trt.vs.ctrl", ref = 1, adjust = "dunnettx") %>%
+  summary(infer = TRUE) %>%
+  as_tibble() %>%
+  transmute(
+    Condition_Frame = str_remove_all(contrast, "^\\(|\\)| - Control$"),
+    p_dunnett = p.value, stars_lik = stars(p_dunnett)
+  )
+
+dn_com <- emmeans(m_com, ~Condition_Frame, vcov. = vcovHC(m_com, type = "HC1"), regrid = "response") %>%
+  contrast(method = "trt.vs.ctrl", ref = 1, adjust = "dunnettx") %>%
+  summary(infer = TRUE) %>%
+  as_tibble() %>%
+  transmute(
+    Condition_Frame = str_remove_all(contrast, "^\\(|\\)| - Control$"),
+    p_dunnett = p.value, stars_com = stars(p_dunnett)
+  )
+
+# Ordered rows top-to-bottom matching Option C
+row_order <- c(
+  "American Comparison + Equivalencies",
+  "American Comparison + Numbers",
+  "Collective + Equivalencies",
+  "Collective + Numbers",
+  "Individual + Equivalencies",
+  "Individual + Numbers",
+  "Control"
+)
+
+row_meta <- conditions %>%
+  mutate(
+    Condition_Frame = factor(as.character(Condition_Frame), levels = rev(row_order)),
+    sub_label = case_when(
+      Condition_Frame == "Control" ~ "Control\nNo message",
+      analog == "Equivalencies" ~ paste0(as.character(referent), "\nEquivalencies"),
+      TRUE ~ "Numbers"
+    )
+  )
+
+# Panel A: diverging stacked bars centered at neutral (midpoint of response 3)
+lik_counts <- df %>%
+  filter(!is.na(Change_Likely)) %>%
+  mutate(Condition_Frame = as.character(Condition_Frame)) %>%
+  count(Condition_Frame, Change_Likely) %>%
+  group_by(Condition_Frame) %>%
+  mutate(pct = 100 * n / sum(n)) %>%
+  ungroup() %>%
+  complete(Condition_Frame, Change_Likely = 1:5, fill = list(n = 0, pct = 0)) %>%
+  left_join(conditions %>% mutate(cf = as.character(Condition_Frame)) %>% select(cf, referent, analog),
+    by = c("Condition_Frame" = "cf")
+  ) %>%
+  group_by(Condition_Frame) %>%
+  arrange(Change_Likely, .by_group = TRUE) %>%
+  mutate(
+    p1 = pct[Change_Likely == 1],
+    p2 = pct[Change_Likely == 2],
+    p3 = pct[Change_Likely == 3],
+    p4 = pct[Change_Likely == 4],
+    p5 = pct[Change_Likely == 5],
+    xmin = case_when(
+      Change_Likely == 1 ~ -(p1 + p2 + p3 / 2),
+      Change_Likely == 2 ~ -(p2 + p3 / 2),
+      Change_Likely == 3 ~ -(p3 / 2),
+      Change_Likely == 4 ~ (p3 / 2),
+      Change_Likely == 5 ~ (p3 / 2 + p4)
+    ),
+    xmax = xmin + pct,
+    fill_hex = case_when(
+      Change_Likely == 1 ~ "#8C959F",
+      Change_Likely == 2 ~ "#C4C9CE",
+      Change_Likely == 3 ~ "#E6E9EC",
+      referent == "Control" & Change_Likely == 4 ~ "#C4C9CE",
+      referent == "Control" & Change_Likely == 5 ~ "#8C959F",
+      Change_Likely == 4 ~ col_ref_light[as.character(referent)],
+      Change_Likely == 5 ~ col_ref[as.character(referent)]
+    ),
+    y = factor(Condition_Frame, levels = rev(row_order))
+  ) %>%
+  ungroup()
+
+lik_labels <- df %>%
+  filter(!is.na(Change_Likely)) %>%
+  group_by(Condition_Frame) %>%
+  summarise(pct_likely = 100 * mean(Change_Likely >= 4), .groups = "drop") %>%
+  left_join(lik_counts %>% filter(Change_Likely == 5) %>% select(Condition_Frame, xmax),
+    by = "Condition_Frame"
+  ) %>%
+  left_join(dn_lik, by = "Condition_Frame") %>%
+  mutate(
+    stars_lik = replace_na(stars_lik, ""),
+    label = sprintf("%.0f%%%s", pct_likely, stars_lik),
+    y = factor(Condition_Frame, levels = rev(row_order))
+  )
+
+# Facet strip groups for clean spacing between referents
+group_map <- c(
+  "American Comparison + Equivalencies" = "American comparison",
+  "American Comparison + Numbers"       = "American comparison",
+  "Collective + Equivalencies"          = "Collective impact",
+  "Collective + Numbers"                = "Collective impact",
+  "Individual + Equivalencies"          = "Individual impact",
+  "Individual + Numbers"                = "Individual impact",
+  "Control"                             = "Control"
+)
+y_sub_labels <- c(
+  "American Comparison + Equivalencies" = "Equivalencies",
+  "American Comparison + Numbers"       = "Numbers",
+  "Collective + Equivalencies"          = "Equivalencies",
+  "Collective + Numbers"                = "Numbers",
+  "Individual + Equivalencies"          = "Equivalencies",
+  "Individual + Numbers"                = "Numbers",
+  "Control"                             = "No message"
+)
+
+add_group <- function(tb) {
+  tb %>%
+    mutate(
+      grp = factor(group_map[as.character(Condition_Frame)],
+        levels = c("American comparison", "Collective impact", "Individual impact", "Control")
+      ),
+      y_sub = factor(as.character(Condition_Frame), levels = rev(row_order))
+    )
+}
+
+lik_counts <- add_group(lik_counts)
+lik_labels <- add_group(lik_labels)
+
+p2a <- ggplot(lik_counts) +
+  geom_rect(aes(
+    xmin = xmin, xmax = xmax,
+    ymin = as.numeric(y_sub) - 0.34, ymax = as.numeric(y_sub) + 0.34,
+    fill = fill_hex
+  ), colour = "white", linewidth = 0.25) +
+  geom_text(
+    data = lik_labels,
+    aes(x = xmax + 2.2, y = as.numeric(y_sub), label = label),
+    hjust = 0, size = 2.6, colour = "black"
+  ) +
+  facet_grid(grp ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_identity() +
+  scale_y_continuous(
+    breaks = seq_along(rev(row_order)),
+    labels = unname(y_sub_labels[rev(row_order)]),
+    expand = expansion(add = c(0.45, 0.45))
+  ) +
+  scale_x_continuous(
+    limits = c(-72, 76),
+    breaks = c(-60, -30, 0, 30, 60),
+    labels = c("60%", "30%", "0%", "30%", "60%")
+  ) +
+  labs(
+    title = "Grey: 1–3   Colour: 4–5 (likely)   Label: % likely",
+    x = "Participants by likelihood response (centred on neutral)",
+    y = NULL
+  ) +
+  theme_pub +
+  theme(
+    axis.line.y = element_blank(), axis.ticks.y = element_blank(),
+    axis.title.x = element_text(size = 7.2),
+    plot.title = element_text(size = 7.5, colour = "#57606A", hjust = 0),
+    strip.text.y.left = element_text(angle = 0, hjust = 1, vjust = 0.5, face = "bold", size = 8),
+    panel.spacing.y = unit(4, "mm"),
+    plot.margin = margin(4, 10, 4, 2)
+  )
+
+# Panel B: commitment % with HC1 95% CI
+com_em <- emmeans(m_com, ~Condition_Frame, vcov. = vcovHC(m_com, type = "HC1"), type = "response") %>%
+  summary(infer = TRUE) %>%
+  as_tibble() %>%
+  rename_with(~"lo", matches("lower.CL|asymp.LCL")) %>%
+  rename_with(~"hi", matches("upper.CL|asymp.UCL")) %>%
+  left_join(conditions %>% mutate(cf = as.character(Condition_Frame)) %>% select(cf, referent, analog),
+    by = c("Condition_Frame" = "cf")
+  ) %>%
+  left_join(dn_com, by = "Condition_Frame") %>%
+  mutate(
+    across(c(prob, lo, hi), ~ .x * 100),
+    stars_com = replace_na(stars_com, ""),
+    label = sprintf("%.0f%%%s", prob, stars_com),
+    bar_fill = case_when(
+      referent == "Control" ~ col_ref["Control"],
+      analog == "Equivalencies" ~ col_ref[as.character(referent)],
+      TRUE ~ col_ref_light[as.character(referent)]
+    )
+  ) %>%
+  add_group()
+
+p2b <- ggplot(com_em) +
+  geom_rect(
+    aes(
+      xmin = 0, xmax = 100,
+      ymin = as.numeric(y_sub) - 0.34, ymax = as.numeric(y_sub) + 0.34
+    ),
+    fill = "#E6E9EC"
+  ) +
+  geom_rect(aes(
+    xmin = 0, xmax = prob,
+    ymin = as.numeric(y_sub) - 0.34, ymax = as.numeric(y_sub) + 0.34,
+    fill = bar_fill
+  )) +
+  geom_errorbarh(aes(y = as.numeric(y_sub), xmin = lo, xmax = hi),
+    height = 0, linewidth = 0.5, colour = "#1F2328"
+  ) +
+  geom_text(aes(x = 2.5, y = as.numeric(y_sub), label = label),
+    hjust = 0, size = 2.6, fontface = "bold", colour = "white"
+  ) +
+  facet_grid(grp ~ ., scales = "free_y", space = "free_y") +
+  scale_fill_identity() +
+  scale_y_continuous(
+    breaks = seq_along(rev(row_order)),
+    labels = NULL,
+    expand = expansion(add = c(0.45, 0.45))
+  ) +
+  scale_x_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, by = 25),
+    labels = paste0(seq(0, 100, by = 25), "%"),
+    expand = c(0.01, 0)
+  ) +
+  labs(
+    title = "",
+    x = "Participants committing to change (95% CI)",
+    y = NULL
+  ) +
+  theme_pub +
+  theme(
+    axis.line.y = element_blank(), axis.ticks.y = element_blank(),
+    axis.title.x = element_text(size = 7.2),
+    strip.text = element_blank(),
+    panel.spacing.y = unit(4, "mm"),
+    plot.margin = margin(4, 2, 4, 10)
+  )
+
+fig2 <- (p2a + p2b) +
+  plot_layout(widths = c(1.18, 0.92)) +
+  plot_annotation(tag_levels = "a")
+
+save_fig(fig2, "fig2_effects_vs_control", height_mm = 102)
+fig2
+```
+
+# Figure 3: Merged Moderation Figure — Locus of Control (a) & Household Income (b)
+
+Merged two-panel figure matching Figure 4's line-type convention
+(`Equivalencies` = solid, `Numbers` = dashed) across the three referent
+columns: - **Panel a (H3, non-exploratory):** Locus of control × frame
+on perceived ability — slope difference stars (`* p < .05`,
+`*** p < .001`) reflect **Holm-adjusted** *p*-values across the six
+interactions. - **Panel b (exploratory):** Household income × frame on
+commitment — odds-ratio stars reflect **uncorrected** exploratory
+*p*-values.
+
+```{r fig3 merged, fig.width = 7.0, fig.height = 5.4}
+# Panel a: Locus of control (H3, non-exploratory -> Holm-adjusted stars)
+m_loc <- lm(Change_Able ~ Condition_Frame * Control_Environ, data = df)
+
+pred_loc <- emmeans(m_loc, ~ Condition_Frame | Control_Environ,
+  at = list(Control_Environ = seq(1, 5, by = 0.25)),
+  vcov. = vcovHC(m_loc, type = "HC1")
+) %>%
+  as_tibble() %>%
+  left_join(conditions, by = "Condition_Frame") %>%
+  mutate(analog = factor(analog, levels = c("Equivalencies", "Numbers")))
+
+pred_loc_frames <- filter(pred_loc, referent != "Control")
+pred_loc_control <- filter(pred_loc, referent == "Control") %>% select(Control_Environ, emmean)
+
+int_loc <- coeftest(m_loc, vcov. = vcovHC(m_loc, type = "HC1"))[, c(1, 4)] %>%
+  as.data.frame() %>%
+  rownames_to_column("term") %>%
+  filter(str_detect(term, ":Control_Environ")) %>%
+  mutate(
+    Condition_Frame = str_remove_all(term, "Condition_Frame|:Control_Environ"),
+    p_holm = p.adjust(`Pr(>|t|)`, method = "holm")
+  ) %>%
+  left_join(conditions %>% mutate(Condition_Frame = as.character(Condition_Frame)),
+    by = "Condition_Frame"
+  ) %>%
+  mutate(
+    prefix = if_else(analog == "Equivalencies", "Equiv", "Num"),
+    line_lab = sprintf("%s: b = %.2f%s", prefix, Estimate, stars(p_holm)),
+    y_pos = if_else(analog == "Equivalencies", 4.92, 4.46)
+  )
+
+p3a <- ggplot(pred_loc_frames, aes(x = Control_Environ, y = emmean)) +
+  geom_ribbon(aes(ymin = lower.CL, ymax = upper.CL, fill = referent, group = analog), alpha = 0.12) +
+  geom_line(data = pred_loc_control, colour = col_ref["Control"], linewidth = 0.65) +
+  geom_line(aes(colour = referent, linetype = analog), linewidth = 0.8) +
+  geom_text(
+    data = int_loc, aes(x = 1.05, y = y_pos, label = line_lab),
+    hjust = 0, size = 2.25, colour = "#1F2328"
+  ) +
+  facet_wrap(~referent, nrow = 1) +
+  scale_colour_manual(values = col_ref, guide = "none") +
+  scale_fill_manual(values = col_ref, guide = "none") +
+  scale_linetype_manual(values = c(Equivalencies = "solid", Numbers = "42"), name = NULL) +
+  scale_x_continuous(breaks = 1:5) +
+  scale_y_continuous(breaks = 1:5) +
+  coord_cartesian(ylim = c(1, 5.15)) +
+  labs(
+    x = "Perceived control over the environment's future (1–5)",
+    y = "Perceived ability\nto change (1–5)"
+  ) +
+  theme_pub +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold", size = 8),
+    panel.spacing.x = unit(5, "mm")
+  )
+
+# Panel b: Income moderation (exploratory -> uncorrected stars)
+income_labels <- c("<$25k", "$25–50k", "$50–75k", "$75–100k", "$100–150k", "$150k+")
+m_inc <- glm(Commit ~ Condition_Frame * Income, data = df, family = binomial)
+
+pred_inc <- emmeans(m_inc, ~ Condition_Frame | Income,
+  at = list(Income = seq(1, 6, by = 0.25)),
+  vcov. = vcovHC(m_inc, type = "HC1"), regrid = "response"
+) %>%
+  as_tibble() %>%
+  rename_with(~"lo", matches("lower.CL|asymp.LCL")) %>%
+  rename_with(~"hi", matches("upper.CL|asymp.UCL")) %>%
+  mutate(across(c(prob, lo, hi), ~ .x * 100)) %>%
+  left_join(conditions, by = "Condition_Frame") %>%
+  mutate(analog = factor(analog, levels = c("Equivalencies", "Numbers")))
+
+pred_inc_frames <- filter(pred_inc, referent != "Control")
+pred_inc_control <- filter(pred_inc, referent == "Control") %>% select(Income, prob)
+
+int_inc <- coeftest(m_inc, vcov. = vcovHC(m_inc, type = "HC1"))[, c(1, 4)] %>%
+  as.data.frame() %>%
+  rownames_to_column("term") %>%
+  filter(str_detect(term, ":Income")) %>%
+  mutate(
+    Condition_Frame = str_remove_all(term, "Condition_Frame|:Income"),
+    p_raw = `Pr(>|z|)`
+  ) %>%
+  left_join(conditions %>% mutate(Condition_Frame = as.character(Condition_Frame)),
+    by = "Condition_Frame"
+  ) %>%
+  mutate(
+    prefix = if_else(analog == "Equivalencies", "Equiv", "Num"),
+    line_lab = sprintf("%s: OR = %.2f%s", prefix, exp(Estimate), stars(p_raw)),
+    y_pos = if_else(analog == "Equivalencies", 95, 85)
+  )
+
+p3b <- ggplot(pred_inc_frames, aes(x = Income, y = prob)) +
+  geom_ribbon(aes(ymin = lo, ymax = hi, fill = referent, group = analog), alpha = 0.12) +
+  geom_line(data = pred_inc_control, colour = col_ref["Control"], linewidth = 0.65) +
+  geom_line(aes(colour = referent, linetype = analog), linewidth = 0.8) +
+  geom_text(
+    data = int_inc, aes(x = 1.05, y = y_pos, label = line_lab),
+    hjust = 0, size = 2.25, colour = "#1F2328"
+  ) +
+  facet_wrap(~referent, nrow = 1) +
+  scale_colour_manual(values = col_ref, guide = "none") +
+  scale_fill_manual(values = col_ref, guide = "none") +
+  scale_linetype_manual(values = c(Equivalencies = "solid", Numbers = "42"), guide = "none") +
+  scale_x_continuous(breaks = 1:6, labels = income_labels) +
+  scale_y_continuous(labels = function(x) paste0(x, "%")) +
+  coord_cartesian(ylim = c(0, 100)) +
+  labs(
+    x = "Household income",
+    y = "Participants committing\nto change"
+  ) +
+  theme_pub +
+  theme(
+    strip.text = element_blank(),
+    panel.spacing.x = unit(5, "mm"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+fig3 <- p3a / p3b +
+  plot_layout(heights = c(1, 1.05)) +
+  plot_annotation(tag_levels = "a")
+
+save_fig(fig3, "fig3_locus_income", height_mm = 135)
+fig3
+```
+
+# Figure 4 & Figure D.2: Heavy-User Effects (Exploratory, Uncorrected)
+
+```{r fig4 and figC4, fig.width = 7.0, fig.height = 5.0}
+set.seed(42)
+
+d_amt <- df %>%
+  mutate(
+    behavior = factor(Condition),
+    amount = case_when(
+      behavior == "Meat" ~ Meat_Servings,
+      behavior == "Driving" ~ Drive_miles,
+      behavior == "Water" ~ Water_Time,
+      behavior == "Compost" ~ 1 - Compost_Volume
+    ),
+    group = factor(if_else(Condition_Frame == "Control", "Control", "Any frame"),
+      levels = c("Control", "Any frame")
+    )
+  ) %>%
+  filter(!is.na(amount)) %>%
+  group_by(behavior) %>%
+  mutate(amount_pct = (rank(amount, ties.method = "average") - 0.5) / n()) %>%
+  ungroup() %>%
+  mutate(third = cut(amount_pct, c(-Inf, 1 / 3, 2 / 3, Inf), labels = c("Lightest", "Middle", "Heaviest")))
+
+draw_pct <- function(m, newdata, n_draws = 2000) {
+  b <- mvrnorm(n_draws, coef(m), vcov(m))
+  plogis(predict(m, newdata = newdata, type = "lpmatrix") %*% t(b)) * 100
+}
+
+summarise_draws <- function(mat) {
+  tibble(
+    est = rowMeans(mat),
+    lo  = apply(mat, 1, quantile, 0.025),
+    hi  = apply(mat, 1, quantile, 0.975)
+  ) %>%
+    mutate(sig = if_else(lo > 0 | hi < 0, est, NA_real_))
+}
+
+third_effects <- function(m, spec, by) {
+  emmeans(m, spec, by = by, vcov. = vcovHC(m, type = "HC1"), regrid = "response") %>%
+    contrast("trt.vs.ctrl", adjust = "none") %>%
+    summary(infer = TRUE) %>%
+    as_tibble() %>%
+    rename_with(~"lo", matches("lower.CL|asymp.LCL")) %>%
+    rename_with(~"hi", matches("upper.CL|asymp.UCL")) %>%
+    mutate(across(c(estimate, lo, hi), ~ .x * 100),
+      label = sprintf("%+.0f", estimate)
+    )
+}
+
+amount_grid <- seq(0.02, 0.98, by = 0.02)
+
+# Figure 4 (formerly Fig 5): Heavy users by condition (exploratory -> uncorrected stars)
+m_cond <- gam(Commit ~ Condition_Frame + behavior + s(amount_pct, by = Condition_Frame, k = 5),
+  data = d_amt, family = binomial, method = "REML"
+)
+
+grid_c <- expand_grid(
+  amount_pct = amount_grid,
+  Condition_Frame = factor(levels(d_amt$Condition_Frame), levels = levels(d_amt$Condition_Frame)),
+  behavior = factor(levels(d_amt$behavior), levels = levels(d_amt$behavior))
+)
+w_c <- as.numeric(prop.table(table(d_amt$behavior))[as.character(grid_c$behavior)])
+key_c <- paste(grid_c$amount_pct, grid_c$Condition_Frame)
+
+p_c <- draw_pct(m_cond, grid_c)
+p_c <- rowsum(p_c * w_c, key_c, reorder = FALSE) / as.vector(rowsum(w_c, key_c, reorder = FALSE))
+meta_c <- distinct(grid_c, amount_pct, Condition_Frame)
+
+is_ctrl <- meta_c$Condition_Frame == "Control"
+ctrl_draws <- p_c[is_ctrl, ][match(meta_c$amount_pct, meta_c$amount_pct[is_ctrl]), ]
+
+diff_c <- bind_cols(meta_c, summarise_draws(p_c - ctrl_draws)) %>%
+  filter(Condition_Frame != "Control") %>%
+  left_join(conditions, by = "Condition_Frame")
+
+pa_c <- ggplot(diff_c, aes(x = amount_pct, y = est)) +
+  annotate("rect", xmin = 2 / 3, xmax = 1, ymin = -Inf, ymax = Inf, fill = "grey95") +
+  geom_hline(yintercept = 0, colour = col_axis, linewidth = 0.35) +
+  geom_ribbon(aes(ymin = lo, ymax = hi, fill = referent, group = analog), alpha = 0.12) +
+  geom_line(aes(colour = referent, linetype = analog), linewidth = 0.5) +
+  geom_line(aes(y = sig, colour = referent, linetype = analog), linewidth = 1.3) +
+  facet_wrap(~referent, nrow = 1) +
+  scale_colour_manual(values = col_ref, guide = "none") +
+  scale_fill_manual(values = col_ref, guide = "none") +
+  scale_linetype_manual(values = c(Equivalencies = "solid", Numbers = "42"), name = NULL) +
+  scale_x_continuous(labels = c("0", "50", "100"), breaks = c(0, .5, 1), expand = c(0, 0)) +
+  coord_cartesian(xlim = c(0, 1), ylim = c(-50, 60)) +
+  labs(
+    x = "Amount of the behavior each person reported (percentile within behavior, %)",
+    y = "Frame − control\n(percentage points)"
+  ) +
+  theme_pub +
+  theme(
+    legend.position = "top", strip.text = element_text(face = "bold"),
+    panel.spacing.x = unit(6, "mm")
+  )
+
+m_cond_third <- glm(Commit ~ Condition_Frame * third + behavior, data = d_amt, family = binomial)
+heavy_c <- third_effects(m_cond_third, ~Condition_Frame, by = "third") %>%
+  filter(third == "Heaviest") %>%
+  mutate(
+    Condition_Frame = str_remove_all(contrast, "[()]| - Control"),
+    label = sprintf("%+.0f%s", estimate, stars(p.value)) # exploratory -> uncorrected p
+  ) %>%
+  left_join(conditions %>% mutate(Condition_Frame = as.character(Condition_Frame)), by = "Condition_Frame") %>%
+  mutate(row = fct_rev(factor(paste(referent, analog, sep = " + "))))
+
+pb_c <- ggplot(heavy_c, aes(x = estimate, y = row)) +
+  geom_vline(xintercept = 0, colour = col_axis, linewidth = 0.35) +
+  geom_pointrange(aes(xmin = lo, xmax = hi, colour = referent, shape = analog),
+    fill = "white", size = 0.4, stroke = 0.8
+  ) +
+  geom_text(aes(x = hi, label = label), hjust = -0.2, size = 2.5) +
+  scale_colour_manual(values = col_ref, guide = "none") +
+  scale_shape_manual(values = c(Equivalencies = 16, Numbers = 21), guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.15))) +
+  labs(x = "Frame − control in the heaviest third (percentage points; 95% HC1 CI)", y = NULL) +
+  theme_pub
+
+fig4 <- pa_c / free(pb_c) + plot_layout(heights = c(1.3, 1)) + plot_annotation(tag_levels = "a")
+save_fig(fig4, "fig4_heavy_users_by_condition", height_mm = 130)
+fig4
+
+# Figure D.2 (appendix): heaviest-user effect by activity (exploratory -> uncorrected stars)
+activity_order <- c("Driving", "Meat", "Compost", "Water")
+d_act <- mutate(d_amt,
+  behavior = factor(behavior, levels = activity_order),
+  group_behavior = interaction(group, behavior, drop = TRUE)
+)
+
+m_act <- gam(Commit ~ group * behavior + s(amount_pct, by = group_behavior, k = 4),
+  data = d_act, family = binomial, method = "REML"
+)
+
+range_b <- d_act %>%
+  group_by(behavior) %>%
+  summarise(lo_x = min(amount_pct), hi_x = max(amount_pct), .groups = "drop")
+grid_a <- expand_grid(
+  amount_pct = amount_grid,
+  group = factor(levels(d_act$group), levels = levels(d_act$group)),
+  behavior = factor(levels(d_act$behavior), levels = levels(d_act$behavior))
+) %>%
+  left_join(range_b, by = "behavior") %>%
+  filter(amount_pct >= lo_x, amount_pct <= hi_x) %>%
+  mutate(group_behavior = interaction(group, behavior, drop = TRUE)) %>%
+  arrange(behavior, amount_pct, group)
+
+p_a <- draw_pct(m_act, grid_a)
+is_ctrl_a <- grid_a$group == "Control"
+diff_a <- bind_cols(
+  grid_a[!is_ctrl_a, c("amount_pct", "behavior")],
+  summarise_draws(p_a[!is_ctrl_a, ] - p_a[is_ctrl_a, ])
+)
+
+n_ctrl <- d_act %>%
+  filter(group == "Control") %>%
+  count(behavior) %>%
+  mutate(label = paste0("control n = ", n))
+activity_labels <- c(
+  Driving = "Driving\n(miles/week)", Meat = "Red meat\n(servings/week)",
+  Compost = "Compost\n(share not composted)", Water = "Showers\n(minutes)"
+)
+
+pa_a <- ggplot(diff_a, aes(x = amount_pct, y = est)) +
+  annotate("rect", xmin = 2 / 3, xmax = 1, ymin = -Inf, ymax = Inf, fill = "grey95") +
+  geom_hline(yintercept = 0, colour = col_axis, linewidth = 0.35) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), fill = "#2F6DB5", alpha = 0.15) +
+  geom_line(colour = "#2F6DB5", linewidth = 0.5) +
+  geom_line(aes(y = sig), colour = "#2F6DB5", linewidth = 1.3) +
+  geom_text(data = n_ctrl, aes(x = 0.03, y = -75, label = label), hjust = 0, size = 2.3, colour = "grey40") +
+  facet_wrap(~behavior, nrow = 1, labeller = as_labeller(activity_labels)) +
+  scale_x_continuous(labels = c("0", "50", "100"), breaks = c(0, .5, 1), expand = c(0, 0)) +
+  coord_cartesian(xlim = c(0, 1), ylim = c(-80, 80)) +
+  labs(
+    x = "Amount of the behavior each person reported (percentile within behavior, %)",
+    y = "Any frame − control\n(percentage points)"
+  ) +
+  theme_pub +
+  theme(strip.text = element_text(face = "bold"), panel.spacing.x = unit(6, "mm"))
+
+m_act_third <- glm(Commit ~ group * third * behavior, data = d_act, family = binomial)
+heavy_a <- third_effects(m_act_third, ~group, by = c("behavior", "third")) %>%
+  filter(third == "Heaviest", !is.na(estimate)) %>%
+  mutate(label = sprintf("%+.0f%s", estimate, stars(p.value))) %>% # exploratory -> uncorrected p
+  left_join(n_ctrl %>% select(behavior, n), by = "behavior") %>%
+  mutate(row = fct_rev(factor(activity_labels[as.character(behavior)], levels = activity_labels[activity_order])))
+
+pb_a <- ggplot(heavy_a, aes(x = estimate, y = row)) +
+  geom_vline(xintercept = 0, colour = col_axis, linewidth = 0.35) +
+  geom_pointrange(aes(xmin = lo, xmax = hi), colour = "#2F6DB5", size = 0.4) +
+  geom_text(aes(x = hi, label = label), hjust = -0.2, size = 2.5) +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.15))) +
+  labs(
+    x = "Any frame − control in the heaviest third (percentage points; 95% HC1 CI)", y = NULL,
+    caption = "Compost has no heaviest third: most compost participants composted nothing and tie at one value."
+  ) +
+  theme_pub +
+  theme(plot.caption = element_text(colour = "grey40", hjust = 0))
+
+fig_act <- pa_a / free(pb_a) + plot_layout(heights = c(1.3, 1)) + plot_annotation(tag_levels = "a")
+save_fig(fig_act, "figD2_heavy_users_by_activity", height_mm = 120)
+fig_act
+```
+
+# Figure C.1 & Figure C.2: Focal Behavior Distribution & Subgroup Means (95% HC1 CIs, Exploratory)
+
+Generates Supplementary Figure C.1 (distribution of assigned focal
+behaviors) and Figure C.2 (mean likelihood and percentage committing
+with 95% HC1 confidence intervals within each focal behavior; stars use
+unadjusted HC1 comparisons against control, matching Table D.1).
+
+```{r figC1 and figC2, fig.width = 7.2, fig.height = 5.4}
+# Figure C.1: Distribution of assigned focal ("worst") behaviors
+beh_order <- c("Driving", "Meat", "Compost", "Water")
+beh_pretty <- c(
+  Driving = "Driving alone",
+  Meat    = "Red meat",
+  Compost = "Food waste\n(not composted)",
+  Water   = "Long showers"
+)
+
+beh_counts <- df %>%
+  count(Condition) %>%
+  mutate(
+    Condition = factor(Condition, levels = beh_order),
+    pct = 100 * n / sum(n),
+    bar_label = sprintf("%d\n(%.1f%%)", n, pct)
+  )
+
+figC1 <- ggplot(beh_counts, aes(x = Condition, y = n)) +
+  geom_col(fill = "#2F6DB5", width = 0.58) +
+  geom_text(aes(label = bar_label), vjust = -0.25, size = 2.6, lineheight = 0.95) +
+  scale_x_discrete(labels = beh_pretty) +
+  scale_y_continuous(limits = c(0, 920), expand = expansion(mult = c(0, 0.02))) +
+  labs(
+    x = "Assigned focal ('worst') environmental behavior",
+    y = "Number of participants (N = 1,535)"
+  ) +
+  theme_pub
+
+save_fig(figC1, "figC1_worst_behavior", height_mm = 80, width_in = 140 / 25.4)
+figC1
+
+# Figure C.2: Exploratory likelihood & commitment by condition x focal behavior (95% HC1 CIs)
+sub_fits <- map_dfr(beh_order, function(b) {
+  sub <- df %>% filter(Condition == b)
+  m_l <- lm(Change_Likely ~ Condition_Frame, data = sub)
+  m_c <- glm(Commit ~ Condition_Frame, data = sub, family = binomial)
+
+  ct_l <- coeftest(m_l, vcov. = vcovHC(m_l, type = "HC1"))
+  st_l <- tibble(
+    Condition_Frame = str_remove(rownames(ct_l)[-1], "^Condition_Frame"),
+    star_lik = stars(ct_l[-1, 4])
+  )
+  ct_c <- coeftest(m_c, vcov. = vcovHC(m_c, type = "HC1"))
+  st_c <- tibble(
+    Condition_Frame = str_remove(rownames(ct_c)[-1], "^Condition_Frame"),
+    star_com = stars(ct_c[-1, 4])
+  )
+
+  em_l <- emmeans(m_l, ~Condition_Frame, vcov. = vcovHC(m_l, type = "HC1")) %>%
+    summary(infer = TRUE) %>%
+    as_tibble() %>%
+    rename_with(~"lik_lo", matches("lower.CL|asymp.LCL")) %>%
+    rename_with(~"lik_hi", matches("upper.CL|asymp.UCL")) %>%
+    dplyr::select(Condition_Frame, lik_est = emmean, lik_lo, lik_hi)
+
+  em_c <- emmeans(m_c, ~Condition_Frame, vcov. = vcovHC(m_c, type = "HC1"), type = "response") %>%
+    summary(infer = TRUE) %>%
+    as_tibble() %>%
+    rename_with(~"com_lo", matches("lower.CL|asymp.LCL")) %>%
+    rename_with(~"com_hi", matches("upper.CL|asymp.UCL")) %>%
+    mutate(across(c(prob, com_lo, com_hi), ~ .x * 100)) %>%
+    dplyr::select(Condition_Frame, com_est = prob, com_lo, com_hi)
+
+  em_l %>%
+    left_join(em_c, by = "Condition_Frame") %>%
+    left_join(st_l, by = "Condition_Frame") %>%
+    left_join(st_c, by = "Condition_Frame") %>%
+    mutate(
+      behavior = b,
+      star_lik = replace_na(star_lik, ""),
+      star_com = replace_na(star_com, "")
+    )
+}) %>%
+  left_join(conditions %>% mutate(Condition_Frame = as.character(Condition_Frame)), by = "Condition_Frame") %>%
+  mutate(
+    behavior = factor(behavior, levels = beh_order, labels = c(
+      "Driving (N = 801)", "Red meat (N = 426)", "Compost (N = 210)", "Showers (N = 98)"
+    )),
+    y_row = factor(Condition_Frame, levels = rev(row_order)),
+    bar_fill = case_when(
+      referent == "Control" ~ col_ref["Control"],
+      analog == "Equivalencies" ~ col_ref[as.character(referent)],
+      TRUE ~ col_ref_light[as.character(referent)]
+    )
+  )
+
+row_short <- c(
+  "American Comparison + Equivalencies" = "American + Equiv.",
+  "American Comparison + Numbers"       = "American + Numbers",
+  "Collective + Equivalencies"          = "Collective + Equiv.",
+  "Collective + Numbers"                = "Collective + Numbers",
+  "Individual + Equivalencies"          = "Individual + Equiv.",
+  "Individual + Numbers"                = "Individual + Numbers",
+  "Control"                             = "Control"
+)
+
+pC2a <- ggplot(sub_fits, aes(x = lik_est, y = y_row)) +
+  geom_vline(xintercept = 3, colour = "#C5CBD1", linetype = "dashed", linewidth = 0.45) +
+  geom_rect(aes(
+    xmin = 1, xmax = lik_est,
+    ymin = as.numeric(y_row) - 0.34, ymax = as.numeric(y_row) + 0.34,
+    fill = bar_fill
+  )) +
+  geom_errorbarh(aes(xmin = lik_lo, xmax = lik_hi), height = 0, linewidth = 0.45, colour = "#1F2328") +
+  geom_text(aes(x = lik_hi + 0.12, label = star_lik), hjust = 0, vjust = 0.72, size = 2.8) +
+  facet_wrap(~behavior, nrow = 1) +
+  scale_fill_identity() +
+  scale_y_discrete(labels = row_short) +
+  scale_x_continuous(breaks = 1:5, expand = c(0.01, 0)) +
+  coord_cartesian(xlim = c(1, 5.25)) +
+  labs(x = "Likelihood to change (1–5; mean and 95% HC1 CI)", y = NULL) +
+  theme_pub +
+  theme(strip.text = element_text(face = "bold", size = 7.5), panel.spacing.x = unit(4, "mm"))
+
+pC2b <- ggplot(sub_fits, aes(x = com_est, y = y_row)) +
+  geom_vline(xintercept = 50, colour = "#C5CBD1", linetype = "dashed", linewidth = 0.45) +
+  geom_col(aes(fill = bar_fill), width = 0.68) +
+  geom_errorbarh(aes(xmin = com_lo, xmax = com_hi), height = 0, linewidth = 0.45, colour = "#1F2328") +
+  geom_text(aes(x = com_hi + 2.5, label = star_com), hjust = 0, vjust = 0.72, size = 2.8) +
+  facet_wrap(~behavior, nrow = 1) +
+  scale_fill_identity() +
+  scale_y_discrete(labels = row_short) +
+  scale_x_continuous(limits = c(0, 108), breaks = c(0, 25, 50, 75, 100), labels = c("0%", "25%", "50%", "75%", "100%")) +
+  labs(x = "Participants committing to change (%; 95% HC1 CI)", y = NULL) +
+  theme_pub +
+  theme(strip.text = element_text(face = "bold", size = 7.5), panel.spacing.x = unit(4, "mm"))
+
+figC2 <- (pC2a / pC2b) + plot_annotation(tag_levels = "a")
+save_fig(figC2, "figC2_effects_by_behavior", height_mm = 148)
+figC2
+```

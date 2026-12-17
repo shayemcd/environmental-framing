@@ -1,0 +1,50 @@
+cff-version: 1.2.0
+message: "If you use this software or survey materials, please cite the article below."
+title: "Motivating Change: Combining Comparative Social Norms and Equivalency Frames Influences Pro-Environmental Behaviors"
+authors:
+  - family-names: "Hopkins"
+    given-names: "Shaye-Ann"
+    email: "shaye-ann.hopkins@wu.ac.at"
+    affiliation: "Social Science Research Institute, Duke University"
+  - family-names: "Sherlock"
+    given-names: "Joseph"
+    affiliation: "Social Science Research Institute, Duke University"
+  - family-names: "Martinez Daniel"
+    given-names: "Emma"
+    affiliation: "Social Science Research Institute, Duke University"
+  - family-names: "Luebeck"
+    given-names: "Caylin"
+    affiliation: "Social Science Research Institute, Duke University"
+  - family-names: "Gavin"
+    given-names: "Lyndsay"
+    affiliation: "Social Science Research Institute, Duke University"
+  - family-names: "Daly"
+    given-names: "Michael"
+    affiliation: "Social Science Research Institute, Duke University"
+type: software
+license: MIT
+repository-code: "https://github.com/shayemcd/environmental-framing"
+preferred-citation:
+  type: article
+  title: "Motivating Change: Combining Comparative Social Norms and Equivalency Frames Influences Pro-Environmental Behaviors"
+  authors:
+    - family-names: "Hopkins"
+      given-names: "Shaye-Ann"
+    - family-names: "Sherlock"
+      given-names: "Joseph"
+    - family-names: "Martinez Daniel"
+      given-names: "Emma"
+    - family-names: "Luebeck"
+      given-names: "Caylin"
+    - family-names: "Gavin"
+      given-names: "Lyndsay"
+    - family-names: "Daly"
+      given-names: "Michael"
+  year: 2026
+  journal: "Environment & Behavior"
+keywords:
+  - environmental framing
+  - social norms
+  - carbon equivalency
+  - pro-environmental behavior
+  - goal framing theory

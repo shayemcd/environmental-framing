@@ -1,0 +1,72 @@
+# OS / editor junk
+.DS_Store
+.Rhistory
+.RData
+.RDataTmp*
+Rplots.pdf
+~$*
+__pycache__/
+*.pyc
+.Rproj.user/
+.ipynb_checkpoints/
+.venv/
+node_modules/
+*.Rproj
+
+# Quarto / R Markdown build artifacts
+/.quarto/
+_freeze/
+*_files/
+
+# Posit/RStudio local publish state and shinyapps.io deployment records
+.posit/
+rsconnect/
+
+# Agent / editor tooling state
+.claude/
+
+# Local five-phase project scaffolding & working archives (kept locally; root folders hold GitHub replication files)
+1-explore/
+2-design/
+3-launch/
+4-analysis/
+5-disseminate/
+ARCHIVE/
+/paper
+
+# Raw & participant-level data — never commit; shared personally upon request (Duke IRB #2023-0119).
+**/raw/**
+**/raw data/**
+**/Raw Data/**
+**/raw_data/**
+!**/raw/.gitkeep
+!**/raw/README.md
+/EnvironmentalFramingData_numeric.xlsx
+/EnvironmentalFramingData_text.xlsx
+/data/EnvironmentalFramingData_numeric.xlsx
+/data/EnvironmentalFramingData_text.xlsx
+/data/df.RData
+/data/private/**
+!/data/private/README.md
+/data/processed/**
+!/data/processed/README.md
+
+# Local audit files, intermediates, and caches (not tracked in GitHub repo)
+*results_audit*
+**/results_audit*
+*revision_audit*
+**/revision_audit*
+/results/mediation_cache/
+/results/sem_mediation_boot_fit.rds
+**/archive/
+**/_archive/
+
+# Kept locally, not published
+/surveys/instrument-spec.md
+/figure_captions.md
+/multiple_comparisons.md
+/scripts/replication.R
+/results/tables/replication_*.csv
+/results/results_audit.md
+/results/revision_audit.txt
+/results/revision_audit_flags.md

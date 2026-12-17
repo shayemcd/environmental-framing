@@ -1,0 +1,13 @@
+"metric","value"
+"chisq.scaled",37.514619469647
+"df.scaled",13
+"pvalue.scaled",0.000343918400925625
+"cfi.scaled",0.993078550640749
+"tli.scaled",0.996805484911115
+"rmsea.scaled",0.0350841952545633
+"rmsea.ci.lower.scaled",0.0222699919565365
+"rmsea.ci.upper.scaled",0.0484658980445869
+"srmr",0.0206957648317544
+"chisq",16.5492356306967
+"pvalue",NA
+"nobs",1533

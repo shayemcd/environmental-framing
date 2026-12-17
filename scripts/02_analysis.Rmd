@@ -1,0 +1,832 @@
+---
+title: "02. Environmental Framing: Manuscript & Supplement Analyses"
+author: "Shaye"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+    code_folding: show
+    toc: true
+    toc_float: true
+---
+
+# Overview
+
+Executes all manuscript and supplement statistical analyses in Section order (`2. Methods`, `3.1` H1, pooled models, focal behaviors & robustness, `3.2` H2 community norms, `3.3` H3 locus of control, `3.4` exploratory SEM, `3.5` exploratory income/heavy users).
+
+**Multiplicity adjustment:**
+\- **Non-exploratory confirmatory & hypothesis tests (Appendix C):**
+  \- **H1** main model (`m1–m1d`: Willingness, Ability, Likelihood, Commitment; `Table C.1`): **Dunnett** six-versus-control adjustment (`p_dunnett`) across all four dependent variables (Holm dropped for H1).
+  \- **Pooled norm/equivalency models (`Tables C.3–C.4`), covariate-adjusted H1 (`Table C.2`), focal-behavior robustness (`Table C.7`), H2 community norms (`Tables C.8–C.9`), and H3 locus of control (`Table C.10`):** Holm adjustment within outcome & family (`p_holm`).
+\- **Exploratory analyses (Appendix D & `Figure C.2` subgroup stars):** red-meat subgroup (`Table D.1`), exploratory SEM (`Section 3.4`, `Table D.2`, `Figure D.1`), income moderation (`Section 3.5`, `Table D.3`), political orientation, and heavy-user analyses (`Section 3.5`, `Table D.4`, `Figure D.2`) are **reported uncorrected** in manuscript text, tables, and figures (`p_raw`); CSV tables in `results/tables/` retain `p_holm`.
+
+```{r setup, include=FALSE}
+rm(list = ls())
+options(scipen = 1, digits = 4)
+options(width = 200, pillar.width = Inf, pillar.print_max = Inf) # show every column, so no p value is cut
+
+local({
+  target <- "scripts/02_analysis.Rmd"
+  p <- tryCatch(as.character(knitr::current_input(dir = TRUE)), error = function(e) character(0))
+  if (length(p) != 1L || !nzchar(p) || basename(p) != basename(target)) {
+    p <- tryCatch(as.character(rstudioapi::getSourceEditorContext()$path), error = function(e) character(0))
+  }
+  if (length(p) != 1L || !nzchar(p) || basename(p) != basename(target)) {
+    p <- tryCatch(as.character(rstudioapi::getActiveDocumentContext()$path), error = function(e) character(0))
+  }
+  if (length(p) == 1L && nzchar(p) && file.exists(p) && basename(p) == basename(target)) {
+    setwd(dirname(normalizePath(p, mustWork = FALSE)))
+  }
+  here::i_am(target)
+})
+
+knitr::opts_knit$set(root.dir = here::here())
+
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  comment = ""
+)
+
+# Package versions pinned to CRAN as of 2026-12-10
+Sys.setenv(TAR = "internal") # groundhog cannot unpack into "~" with system tar
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+pacman::p_load(groundhog)
+suppressPackageStartupMessages({
+  groundhog.library(c("dplyr", "tidyr", "stringr", "forcats", "sandwich", "lmtest", "emmeans", "effectsize", "MASS", "gtsummary", "sjPlot", "parameters", "here", "knitr", "purrr", "broom"), "2026-12-10")
+})
+
+data_file <- here::here("data", "processed", "df_trim.rds")
+if (!file.exists(data_file)) {
+  stop("Missing data/processed/df_trim.rds. Knit 01_cleaning.Rmd first.")
+}
+
+df_trim <- readRDS(data_file) %>%
+  ungroup() %>%
+  mutate(Condition_Frame = relevel(factor(Condition_Frame), ref = "Control"))
+d <- df_trim
+
+tables_dir <- here::here("results", "tables")
+dir.create(tables_dir, recursive = TRUE, showWarnings = FALSE)
+write_table <- function(x, name) write.csv(x, file.path(tables_dir, name), row.names = FALSE, na = "")
+
+outcomes <- c(willingness = "Change_Willing", 
+              ability = "Change_Able",
+              likelihood = "Change_Likely", 
+              commitment = "Commit")
+dv_labels <- c("1: Willingness", "2: Ability", "3: Likelihood", "4: Commitment")
+
+model_for <- function(outcome, data = d, rhs = "Condition_Frame") {
+  f <- as.formula(paste(outcome, "~", rhs))
+  if (outcome == "Commit") glm(f, data = data, family = binomial()) else lm(f, data = data)
+}
+
+hc1_table <- function(model, section, outcome, logit = inherits(model, "glm")) {
+  V <- sandwich::vcovHC(model, type = "HC1")
+  ct <- lmtest::coeftest(model, vcov. = V)
+  ci <- lmtest::coefci(model, vcov. = V)
+  tibble(
+    section = section, outcome = outcome, term = rownames(ct),
+    estimate = unname(ct[, 1]), se_HC1 = unname(ct[, 2]),
+    statistic = unname(ct[, 3]), p_raw = unname(ct[, 4]),
+    ci_low = unname(ci[, 1]), ci_high = unname(ci[, 2]),
+    scale = if (logit) "log-odds" else "outcome units",
+    OR = if (logit) exp(unname(ct[, 1])) else NA_real_,
+    OR_low = if (logit) exp(unname(ci[, 1])) else NA_real_,
+    OR_high = if (logit) exp(unname(ci[, 2])) else NA_real_,
+    N = nobs(model)
+  )
+}
+
+show_tab <- function(m_w, m_a, m_l, m_c, auto_label = TRUE, holm_pattern = NULL) {
+  tm <- sjPlot::tab_model(
+    m_w, m_a, m_l, m_c,
+    vcov.fun = "HC", vcov.args = list(type = "HC1"),
+    auto.label = auto_label, show.se = FALSE, show.ci = 0.95, collapse.ci = TRUE,
+    p.style = "numeric",
+    show.intercept = TRUE, show.reflvl = TRUE,
+    dv.labels = dv_labels,
+    pred.labels = c(
+      parameters::format_parameters(m_w),
+      parameters::format_parameters(m_a),
+      parameters::format_parameters(m_l),
+      parameters::format_parameters(m_c)
+    )
+  )
+  if (!is.null(holm_pattern)) {
+    doc <- xml2::read_html(tm$knitr)
+    rows <- Filter(function(r) {
+      tds <- xml2::xml_find_all(r, "./td")
+      length(tds) == 9L && trimws(xml2::xml_text(tds[[1]])) != "Predictors"
+    }, xml2::xml_find_all(doc, ".//tr"))
+    idx <- grep(holm_pattern, names(coef(m_w)))
+    stopifnot(length(rows) == length(coef(m_w)), length(idx) > 0L)
+    mods <- list(m_w, m_a, m_l, m_c)
+    p_cols <- c(3L, 5L, 7L, 9L)
+    for (j in seq_along(mods)) {
+      p_raw <- lmtest::coeftest(mods[[j]], vcov. = sandwich::vcovHC(mods[[j]], type = "HC1"))[, 4]
+      p_adj <- stats::p.adjust(p_raw[idx], method = "holm")
+      for (k in seq_along(idx)) {
+        cell <- xml2::xml_find_all(rows[[idx[k]]], "./td")[[p_cols[j]]]
+        txt <- if (p_adj[k] < 0.001) "<0.001" else sprintf("%.3f", p_adj[k])
+        xml2::xml_remove(xml2::xml_contents(cell))
+        if (p_adj[k] < 0.05) {
+          xml2::xml_add_child(cell, "strong", txt)
+        } else {
+          xml2::xml_set_text(cell, txt)
+        }
+      }
+    }
+    tbl <- xml2::xml_find_first(doc, ".//table")
+    note_tr <- xml2::xml_add_child(tbl, "tr")
+    note_td <- xml2::xml_add_child(
+      note_tr, "td",
+      paste0(
+        "Note. Focal hypothesis rows (k = ", length(idx),
+        ") report family-wise Holm-adjusted HC1 p-values within each outcome; ",
+        "remaining rows report unadjusted HC1 p-values."
+      ),
+      colspan = "9",
+      style = "padding:0.2cm; text-align:left; font-size:0.85em; font-style:italic; border-top:1px solid;"
+    )
+    tm$knitr <- as.character(xml2::xml_find_first(doc, ".//table"))
+  }
+  tm
+}
+
+frame_term <- function(x) grepl("^Condition_Frame", x) & !grepl(":", x)
+```
+
+# 2: Sample, Balance & Baseline Measures
+
+```{r sample and balance}
+sample_counts <- bind_rows(
+  d %>% count(Condition, name = "N") %>% mutate(kind = "focal behavior", level = as.character(Condition)),
+  d %>% count(Condition_Frame, name = "N") %>% mutate(kind = "message condition", level = as.character(Condition_Frame))
+) %>% select(kind, level, N)
+write_table(sample_counts, "table_sample_counts.csv")
+kable(sample_counts)
+
+weekly_means <- tibble(
+  behavior = c("Red Meat (servings/wk)", 
+               "Drive Alone (miles/wk)",
+               "Shower Time (mins)", 
+               "Compost Volume (%)"),
+  N_nonmissing = c(
+    sum(!is.na(d$Meat_Servings)), sum(!is.na(d$Drive_miles)),
+    sum(!is.na(d$Water_Time)), sum(!is.na(d$Compost_Volume))
+  ),
+  mean = c(
+    mean(d$Meat_Servings, na.rm = TRUE), mean(d$Drive_miles, na.rm = TRUE),
+    mean(d$Water_Time, na.rm = TRUE), mean(d$Compost_Volume, na.rm = TRUE) * 100
+  ),
+  sd = c(
+    sd(d$Meat_Servings, na.rm = TRUE), sd(d$Drive_miles, na.rm = TRUE),
+    sd(d$Water_Time, na.rm = TRUE), sd(d$Compost_Volume, na.rm = TRUE) * 100
+  ),
+  median = c(
+    median(d$Meat_Servings, na.rm = TRUE), median(d$Drive_miles, na.rm = TRUE),
+    median(d$Water_Time, na.rm = TRUE), median(d$Compost_Volume, na.rm = TRUE) * 100
+  )
+)
+write_table(weekly_means, "table_weekly_behavior_means.csv")
+kable(weekly_means, digits = 2, caption = "Table C.6: Weekly frequency of baseline behaviors")
+
+demo_summary <- bind_rows(
+  d %>% filter(!is.na(Age)) %>% count(level = as.character(Age)) %>% mutate(variable = "Age", pct = n / sum(n) * 100),
+  d %>% filter(!is.na(GenderClean)) %>% count(level = as.character(GenderClean)) %>% mutate(variable = "Gender", pct = n / sum(n) * 100),
+  d %>% filter(!is.na(Race)) %>% count(level = as.character(Race)) %>% mutate(variable = "Race", pct = n / sum(n) * 100),
+  d %>% filter(!is.na(EducationClean)) %>% count(level = as.character(EducationClean)) %>% mutate(variable = "Education", pct = n / sum(n) * 100),
+  d %>% filter(!is.na(IncomeClean)) %>% count(level = as.character(IncomeClean)) %>% mutate(variable = "Income", pct = n / sum(n) * 100)
+) %>% select(variable, level, n, pct)
+write_table(demo_summary, "table_demographics_summary.csv")
+
+# Table A.1 balance check across conditions
+d_tbl <- d %>%
+  # Hmisc::label() in 01_cleaning adds a "labelled" class that tbl_summary cannot
+  # combine with plain character/factor values; drop the class, keep the label.
+  mutate(across(where(~ inherits(.x, "labelled")), ~ {
+    class(.x) <- setdiff(class(.x), "labelled")
+    .x
+  })) %>%
+  mutate(
+    IncomeClean = forcats::fct_na_value_to_level(IncomeClean, level = "Missing"),
+    EducationClean = forcats::fct_na_value_to_level(EducationClean, level = "Missing")
+  )
+
+d_tbl %>%
+  tbl_summary(
+    include = c(
+      Age, GenderClean, Political, IncomeClean, EducationClean,
+      Resources, Self_ClimateChange, Control_Environ
+    ),
+    by = Condition_Frame,
+    type = list(
+      all_continuous() ~ "continuous2",
+      c(Self_ClimateChange, Control_Environ, Political) ~ "continuous2"
+    ),
+    statistic = list(
+      all_continuous() ~ c("{mean} ({sd})", "{median} [{min},{max}]"),
+      all_categorical() ~ "{n} ({p}%)"
+    ),
+    digits = list(all_continuous() ~ 2, all_categorical() ~ 2)
+  ) %>%
+  add_n() %>%
+  add_overall() %>%
+  add_p(pvalue_fun = ~ style_pvalue(.x, digits = 2)) %>%
+  bold_labels()
+
+# Outcome correlations (reported in Section 2 Measures)
+outcomecor <- cor(as.data.frame(d %>% dplyr::select(Change_Willing, Change_Able, Change_Likely, Commit)),
+  use = "complete.obs"
+)
+print(round(outcomecor, 3))
+
+# Table A.2 US Census benchmark comparison
+source(here::here("scripts", "census_comparison.R"),
+  local = new.env(parent = globalenv())
+)
+```
+
+# 3. Analyses
+## 3.1: H1 Messaging Effects & Pooled Contrasts
+
+### Main Effects
+```{r h1 main effects}
+m1 <- model_for("Change_Willing")
+m1b <- model_for("Change_Able")
+m1c <- model_for("Change_Likely")
+m1d <- model_for("Commit")
+
+show_tab(m1, m1b, m1c, m1d)
+
+h1 <- bind_rows(lapply(names(outcomes), function(label) {
+  m <- list(willingness = m1, ability = m1b, likelihood = m1c, commitment = m1d)[[label]]
+  tab <- hc1_table(m, "H1 main effect", label)
+  is_frame <- frame_term(tab$term)
+  tab$p_holm <- NA_real_
+  em <- emmeans(m, ~Condition_Frame, vcov. = vcovHC(m, type = "HC1"))
+  dn <- summary(contrast(em, method = "trt.vs.ctrl", ref = 1, adjust = "dunnettx"))
+  tab$p_dunnett <- NA_real_
+  tab$p_dunnett[is_frame] <- dn$p.value
+  tab
+}))
+write_table(h1, "table_primary_H1.csv")
+
+# Table C.1: Estimated marginal means by condition + contrasts vs. control (Dunnett-adjusted)
+table_c1 <- bind_rows(lapply(names(outcomes), function(label) {
+  m <- list(willingness = m1, ability = m1b, likelihood = m1c, commitment = m1d)[[label]]
+  is_logit <- inherits(m, "glm")
+  em_df <- summary(emmeans(m, ~Condition_Frame, vcov. = vcovHC(m, type = "HC1")), type = "response") %>%
+    as_tibble() %>%
+    rename_with(~ "em_est", matches("^(emmean|prob)$")) %>%
+    rename_with(~ "em_lo", matches("^(lower\\.CL|asymp\\.LCL)$")) %>%
+    rename_with(~ "em_hi", matches("^(upper\\.CL|asymp\\.UCL)$")) %>%
+    mutate(Condition = as.character(Condition_Frame)) %>%
+    select(Condition, em_est, em_lo, em_hi)
+  con_df <- h1 %>%
+    filter(outcome == label, frame_term(term)) %>%
+    transmute(
+      Condition = str_remove(term, "^Condition_Frame"),
+      con_est = if (is_logit) OR else estimate,
+      con_lo = if (is_logit) OR_low else ci_low,
+      con_hi = if (is_logit) OR_high else ci_high,
+      p_raw,
+      p_dunnett
+    )
+  em_df %>%
+    left_join(con_df, by = "Condition") %>%
+    mutate(outcome = label, scale = if_else(is_logit, "prob_or", "likert_diff")) %>%
+    select(outcome, Condition, scale, em_est, em_lo, em_hi, con_est, con_lo, con_hi, p_raw, p_dunnett)
+}))
+write_table(table_c1, "table_C1_emmeans_main_effects.csv")
+
+table_c1 %>%
+  transmute(
+    Outcome = str_to_title(outcome),
+    Condition,
+    `EMM [95% CI]` = if_else(
+      scale == "prob_or",
+      sprintf("%.1f%% [%.1f%%, %.1f%%]", em_est * 100, em_lo * 100, em_hi * 100),
+      sprintf("%.2f [%.2f, %.2f]", em_est, em_lo, em_hi)
+    ),
+    `Contrast vs. Control [95% CI]` = case_when(
+      Condition == "Control" ~ "Reference",
+      scale == "prob_or" ~ sprintf("OR = %.2f [%.2f, %.2f]", con_est, con_lo, con_hi),
+      TRUE ~ sprintf("%+.2f [%.2f, %.2f]", con_est, con_lo, con_hi)
+    ),
+    `p (raw)` = if_else(is.na(p_raw), "\u2014", sprintf("%.4f", p_raw)),
+    `p (Dunnett)` = if_else(is.na(p_dunnett), "\u2014", sprintf("%.4f", p_dunnett))
+  ) %>%
+  kable(caption = "Table C.1: H1 main effects — estimated marginal means and contrasts vs. control (HC1, Dunnett-adjusted)")
+
+# Commitment rate (%) by condition (Section 3.1 practical magnitude)
+d %>%
+  group_by(Condition_Frame) %>%
+  summarise(n = n(), pct_commit = round(100 * mean(Commit), 1), .groups = "drop") %>%
+  kable(caption = "Commitment rate (%) by framing condition")
+
+# Standardized effect sizes (Cohen's d)
+emm.m1c <- emmeans(m1c, pairwise ~ Condition_Frame, vcov. = vcovHC(m1c, type = "HC1"))
+summary(eff_size(emm.m1c, sigma = sigma(m1c), edf = df.residual(m1c)))
+cat(
+  "Commitment OR->d (Am Comparison + Equivalencies):",
+  round(oddsratio_to_d(exp(coef(m1d)[["Condition_FrameAmerican Comparison + Equivalencies"]])), 3), "\n"
+)
+cat(
+  "Commitment OR->d (Collective + Equivalencies):",
+  round(oddsratio_to_d(exp(coef(m1d)[["Condition_FrameCollective + Equivalencies"]])), 3), "\n"
+)
+
+# Sensitivity: ordered logistic regression (proportional odds ratios with 95% CIs) for Likert outcomes
+polr.m1 <- polr(as.factor(Change_Willing) ~ Condition_Frame, data = d, Hess = TRUE)
+polr.m1b <- polr(as.factor(Change_Able) ~ Condition_Frame, data = d, Hess = TRUE)
+polr.m1c <- polr(as.factor(Change_Likely) ~ Condition_Frame, data = d, Hess = TRUE)
+bind_rows(
+  parameters::model_parameters(polr.m1, exponentiate = TRUE) %>% as_tibble() %>% mutate(Outcome = dv_labels[1]),
+  parameters::model_parameters(polr.m1b, exponentiate = TRUE) %>% as_tibble() %>% mutate(Outcome = dv_labels[2]),
+  parameters::model_parameters(polr.m1c, exponentiate = TRUE) %>% as_tibble() %>% mutate(Outcome = dv_labels[3])
+) %>%
+  filter(grepl("^Condition_Frame", Parameter)) %>%
+  transmute(
+    Outcome,
+    Contrast = str_remove(Parameter, "^Condition_Frame"),
+    OR = sprintf("%.2f", Coefficient),
+    `95% CI` = sprintf("[%.2f, %.2f]", CI_low, CI_high),
+    p = ifelse(p < .001, "< .001", sprintf("%.3f", p))
+  ) %>%
+  kable(caption = "Sensitivity Check: Ordered Logistic Regression (Proportional Odds Ratios and 95% CIs)")
+```
+
+### Covariate-Adjusted H1 Model (Table C.2)
+
+```{r covariate adjusted}
+cov_rhs <- paste(
+  "Condition_Frame + Condition + Meat_Servings + Drive_miles + Water_Time + Compost_Volume +",
+  "CCImportance_Celebrities + CCImportance_Neighbors + CCImportance_Family + CCImportance_Coworkers + CCImportance_Workplace +",
+  "Resources + Self_ClimateChange + Control_Environ + Global_Threat + National_Threat + Local_Threat + Generations_Threat +",
+  "Age + GenderClean + Race + Political + Income + Education")
+
+m1.dem <- model_for("Change_Willing", rhs = cov_rhs)
+m1b.dem <- model_for("Change_Able", rhs = cov_rhs)
+m1c.dem <- model_for("Change_Likely", rhs = cov_rhs)
+m1d.dem <- model_for("Commit", rhs = cov_rhs)
+
+show_tab(m1.dem, m1b.dem, m1c.dem, m1d.dem)
+
+adjusted_h1 <- bind_rows(lapply(c("likelihood", "commitment"), function(label) {
+  m <- list(likelihood = m1c.dem, commitment = m1d.dem)[[label]]
+  tab <- hc1_table(m, "Covariate-adjusted H1", label)
+  ix <- frame_term(tab$term)
+  tab$p_holm <- NA_real_
+  tab$p_holm[ix] <- p.adjust(tab$p_raw[ix], method = "holm")
+  tab
+}))
+
+write_table(adjusted_h1, "table_covariate_adjusted_H1.csv")
+
+```
+
+```{r outlier sensitivity}
+# H1 with and without the extreme amounts (amount_outlier, flagged in 01_cleaning.Rmd)
+h1_terms <- function(data, rhs) {
+  map(outcomes, model_for, data = data, rhs = rhs) %>%
+    map(~ tidy(coeftest(.x, vcov. = vcovHC(.x, type = "HC1")))) %>%
+    list_rbind(names_to = "outcome") %>%
+    filter(grepl("^Condition_Frame", term)) %>%
+    dplyr::select(outcome, term, estimate, p.value)
+}
+list(unadjusted = "Condition_Frame", adjusted = cov_rhs) %>%
+  map(~ left_join(h1_terms(d, .x), h1_terms(filter(d, !amount_outlier), .x),
+                  by = c("outcome", "term"), suffix = c("", "_no_outliers"))) %>%
+  list_rbind(names_to = "model") %>%
+  kable(digits = 3, caption = "Sensitivity Check: H1 excluding extreme focal behavior amounts")
+```
+
+
+### Pooled Models (Norm Frames & Analogical separately pooled; Tables C.3-5)
+
+```{r pooled models}
+m1.1 <- model_for("Change_Willing", rhs = "Condition_Ref")
+m1.1b <- model_for("Change_Able", rhs = "Condition_Ref")
+m1.1c <- model_for("Change_Likely", rhs = "Condition_Ref")
+m1.1d <- model_for("Commit", rhs = "Condition_Ref")
+show_tab(m1.1, m1.1b, m1.1c, m1.1d)
+
+m1.2 <- model_for("Change_Willing", rhs = "Condition_Num")
+m1.2b <- model_for("Change_Able", rhs = "Condition_Num")
+m1.2c <- model_for("Change_Likely", rhs = "Condition_Num")
+m1.2d <- model_for("Commit", rhs = "Condition_Num")
+show_tab(m1.2, m1.2b, m1.2c, m1.2d)
+
+pooled_tables <- list()
+for (label in names(outcomes)) {
+  y <- outcomes[[label]]
+  for (x in c("Condition_Ref", "Condition_Num")) {
+    m <- model_for(y, rhs = x)
+    tab <- hc1_table(m, if (x == "Condition_Ref") "Pooled norm referent" else "Pooled emissions format", label)
+    idx <- grepl(paste0("^", x), tab$term)
+    tab$p_holm <- NA_real_
+    tab$p_holm[idx] <- p.adjust(tab$p_raw[idx], method = "holm")
+    pooled_tables[[paste(label, x)]] <- tab
+  }
+}
+pooled <- bind_rows(pooled_tables)
+write_table(filter(pooled, section == "Pooled norm referent"), "table_pooled_norm_referent.csv")
+write_table(filter(pooled, section == "Pooled emissions format"), "table_pooled_equivalency.csv")
+```
+
+```{r pooled without control}
+
+# Exploratory 3 x 2 (Norm Referent x Emissions Format), excluding Control (Table C.5)
+d6 <- d %>%
+  filter(Condition_Frame != "Control") %>%
+  droplevels()
+
+# One model per outcome, without and with the interaction
+m3x2_add <- map(outcomes, model_for, data = d6, rhs = "Condition_Ref + Condition_Num")
+m3x2 <- map(outcomes, model_for, data = d6, rhs = "Condition_Ref * Condition_Num")
+show_tab(m3x2$willingness, m3x2$ability, m3x2$likelihood, m3x2$commitment, auto_label = FALSE)
+
+# Interaction test (HC1 Wald F)
+interaction_test <- map2(m3x2_add, m3x2, ~ waldtest(.x, .y, vcov = vcovHC(.y, type = "HC1"))) %>%
+  map(~ tibble(comparison = "Omnibus 3x2 interaction", estimate = .x$F[2],
+               df1 = .x$Df[2], df2 = .x$Res.Df[2], p_raw = .x$`Pr(>F)`[2])) %>%
+  list_rbind(names_to = "outcome")
+
+# Equivalencies - Numbers within each referent, then group-based (American + Collective) vs. Individual.
+# The grouping was chosen after seeing the within-referent results (post hoc, exploratory).
+contrasts_3x2 <- function(m) {
+  within <- emmeans(m, ~ Condition_Num | Condition_Ref, vcov. = vcovHC(m, type = "HC1"), regrid = "response") %>%
+    contrast("pairwise")
+
+  grouped <- contrast(within, by = NULL, adjust = "none", method = list(
+    # weights are in the order American, Collective, Individual
+    "Group-based (combined): Equivalencies - Numbers"     = c(0.5, 0.5, 0),
+    "Difference: Group-based - Individual"                = c(0.5, 0.5, -1),
+    "Difference: American Comparison - Collective Impact" = c(1, -1, 0)))
+
+  pp <- if (family(m)$family == "binomial") 100 else 1 # commitment in percentage points
+
+  bind_rows(
+    tidy(within, conf.int = TRUE) %>%
+      mutate(comparison = paste0(Condition_Ref, ": Equivalencies - Numbers"),
+             p_holm = p.adjust(p.value, method = "holm")),
+    tidy(grouped, conf.int = TRUE) %>% mutate(comparison = contrast)
+  ) %>%
+    transmute(comparison, estimate = estimate * pp, lo = conf.low * pp, hi = conf.high * pp,
+              p_raw = p.value, p_holm)
+}
+
+m3x2_rows <- bind_rows(
+  interaction_test,
+  m3x2 %>% map(contrasts_3x2) %>% list_rbind(names_to = "outcome")
+) %>%
+  arrange(match(outcome, names(outcomes))) %>%
+  mutate(scale = case_when(
+    str_starts(comparison, "Omnibus") ~ "wald_F",
+    outcome == "commitment" ~ "pp",
+    TRUE ~ "likert_diff"
+  )) %>%
+  dplyr::select(outcome, comparison, scale, estimate, lo, hi, df1, df2, p_raw, p_holm)
+
+write_table(m3x2_rows, "table_3x2_format_by_referent.csv")
+kable(m3x2_rows, digits = 4, caption = "Table C.5: Exploratory 3 x 2 interaction, within-referent, and group-based vs. individual contrasts (Equivalencies - Numbers)")
+```
+
+### Sensitivity Analyses: Shower Wording
+```{r shower sensitivity}
+
+# In the shower version of American Comparison + Equivalencies the comparison sentence read "A typical American's driving" instead of "showers" (N = 14). Checks if effects hold when they're excluded
+
+# H1: American Comparison + Equivalencies vs. Control, unadjusted and Dunnett-adjusted
+h1_am_eq <- function(m) {
+  vs_control <- emmeans(m, ~ Condition_Frame, vcov. = vcovHC(m, type = "HC1")) %>%
+    contrast("trt.vs.ctrl")
+
+  tidy(vs_control, conf.int = TRUE, adjust = "none") %>%
+    mutate(p_dunnett = tidy(vs_control, adjust = "dunnettx")$adj.p.value) %>%
+    filter(str_detect(contrast, "American Comparison \\+ Equivalencies")) %>%
+    transmute(comparison = "H1: American Comparison + Equivalencies - Control",
+              estimate, lo = conf.low, hi = conf.high, p_raw = p.value, p_dunnett)
+}
+
+# Re-run H1 and the 3 x 2 contrasts on a given sample
+shower_check <- function(dat) {
+  dat6 <- dat %>%
+    filter(Condition_Frame != "Control") %>%
+    droplevels()
+
+  bind_rows(
+    outcomes %>%
+      map(~ h1_am_eq(model_for(.x, data = dat))) %>%
+      list_rbind(names_to = "outcome"),
+    outcomes %>%
+      map(~ contrasts_3x2(model_for(.x, data = dat6, rhs = "Condition_Ref * Condition_Num"))) %>%
+      list_rbind(names_to = "outcome")
+  ) %>%
+    arrange(match(outcome, names(outcomes))) %>%
+    mutate(N = nrow(dat))
+}
+
+sensitivity_rows <- list(
+  "Full sample" = d,
+  "Excluding exposed participants" = d %>%
+    filter(!(Condition == "Water" & Condition_Frame == "American Comparison + Equivalencies")),
+  "Excluding all shower participants" = d %>% filter(Condition != "Water")
+) %>%
+  map(shower_check) %>%
+  list_rbind(names_to = "sample") %>%
+  mutate(
+    scale = case_when(
+      outcome != "commitment" ~ "likert_diff",
+      str_starts(comparison, "H1") ~ "log-odds",
+      TRUE ~ "pp"
+    ),
+    OR = if_else(scale == "log-odds", exp(estimate), NA)
+  ) %>%
+  dplyr::select(sample, N, outcome, comparison, scale, estimate, lo, hi, OR, p_raw, p_dunnett)
+
+write_table(sensitivity_rows, "table_sensitivity_shower_wording.csv")
+kable(sensitivity_rows, digits = 4, caption = "Sensitivity of the main results to the shower wording error")
+
+# Supplement Word tables (Tables C.1, C.7, D.1, D.4, C.5) & CSV export
+source(here::here("scripts", "04a_supplement_tables.R"),
+  local = new.env(parent = globalenv())
+)
+```
+
+### Focal-Behavior Robustness (Table C.7) & Exploratory Subgroup Analyses (Appendix D Table D.1)
+
+```{r focal behavior exploratory}
+m2 <- model_for("Change_Willing", rhs = "Condition_Frame * Condition")
+m2b <- model_for("Change_Able", rhs = "Condition_Frame * Condition")
+m2c <- model_for("Change_Likely", rhs = "Condition_Frame * Condition")
+m2d <- model_for("Commit", rhs = "Condition_Frame * Condition")
+show_tab(m2, m2b, m2c, m2d, auto_label = FALSE)
+
+focal <- bind_rows(lapply(names(outcomes), function(label) {
+  m <- list(willingness = m2, ability = m2b, likelihood = m2c, commitment = m2d)[[label]]
+  tab <- hc1_table(m, "Frame x focal behavior", label)
+  ix <- grepl(":Condition", tab$term) & grepl("Condition_Frame", tab$term)
+  tab$p_holm <- NA_real_
+  tab$p_holm[ix] <- p.adjust(tab$p_raw[ix], method = "holm")
+  tab
+}))
+write_table(focal, "table_focal_behavior_interactions.csv")
+
+# Driving-only subgroup models (source of p >= .068 bound in Section 3.1)
+drv <- filter(d, Condition == "Driving")
+show_tab(model_for("Change_Willing", drv), model_for("Change_Able", drv),
+  model_for("Change_Likely", drv), model_for("Commit", drv),
+  auto_label = FALSE
+)
+
+# Red-meat subgroup (Table D.1, exploratory)
+meat <- filter(d, Condition == "Meat")
+show_tab(model_for("Change_Willing", meat), model_for("Change_Able", meat),
+  model_for("Change_Likely", meat), model_for("Commit", meat),
+  auto_label = FALSE
+)
+
+meat_tables <- bind_rows(lapply(names(outcomes), function(label) {
+  m <- model_for(outcomes[[label]], data = meat)
+  tab <- hc1_table(m, "Meat-only frame contrasts", label)
+  ix <- frame_term(tab$term)
+  tab$p_holm <- NA_real_
+  tab$p_holm[ix] <- p.adjust(tab$p_raw[ix], method = "holm")
+  tab
+}))
+write_table(meat_tables, "table_meat_subgroup.csv")
+
+# Robustness of American Comparison + Equivalencies effect (Table C.7)
+focal_frame <- "Condition_FrameAmerican Comparison + Equivalencies"
+robust_specs <- list(
+  "Main model" = list(data = d, rhs = "Condition_Frame"),
+  "Focal behavior fixed effects" = list(data = d, rhs = "Condition_Frame + Condition"),
+  "Excluding driving" = list(data = filter(d, Condition != "Driving"), rhs = "Condition_Frame + Condition"),
+  "Driving only" = list(data = filter(d, Condition == "Driving"), rhs = "Condition_Frame")
+)
+robustness <- bind_rows(lapply(c("likelihood", "commitment"), function(label) {
+  bind_rows(lapply(names(robust_specs), function(spec) {
+    cfg <- robust_specs[[spec]]
+    m <- model_for(outcomes[[label]], data = cfg$data, rhs = cfg$rhs)
+    hc1_table(m, "Focal-frame robustness", label) %>%
+      filter(term == focal_frame) %>%
+      mutate(specification = spec)
+  }))
+})) %>%
+  group_by(outcome) %>%
+  mutate(p_holm = p.adjust(p_raw, method = "holm")) %>%
+  ungroup()
+write_table(robustness, "table_focal_frame_robustness.csv")
+```
+
+## 3.2: H2 Perceived Community Importance (Non-Exploratory; Tables C.8 & C.9)
+
+```{r h2 community norms}
+community_vars <- c(
+  "CCImportance_Celebrities", "CCImportance_Neighbors", "CCImportance_Family",
+  "CCImportance_Coworkers", "CCImportance_Workplace", "CCImportance_ShoppingPlaces"
+)
+
+# Additive six referents (Table C.8)
+rhs_add <- paste("Condition_Frame +", paste(community_vars, collapse = " + "))
+mccimp.1 <- model_for("Change_Willing", rhs = rhs_add)
+mccimp.1b <- model_for("Change_Able", rhs = rhs_add)
+mccimp.1c <- model_for("Change_Likely", rhs = rhs_add)
+mccimp.1d <- model_for("Commit", rhs = rhs_add)
+show_tab(mccimp.1, mccimp.1b, mccimp.1c, mccimp.1d, holm_pattern = "^CCImportance_")
+
+# Aggregate community-importance interaction (Table C.9)
+mccimp <- model_for("Change_Willing", rhs = "Condition_Frame * CCImportance")
+mccimpb <- model_for("Change_Able", rhs = "Condition_Frame * CCImportance")
+mccimpc <- model_for("Change_Likely", rhs = "Condition_Frame * CCImportance")
+mccimpd <- model_for("Commit", rhs = "Condition_Frame * CCImportance")
+show_tab(mccimp, mccimpb, mccimpc, mccimpd, holm_pattern = ":CCImportance$")
+
+community_tables <- list()
+for (label in names(outcomes)) {
+  y <- outcomes[[label]]
+  ma <- model_for(y, rhs = "Condition_Frame * CCImportance")
+  ta <- hc1_table(ma, "Frame x aggregate community importance", label)
+  ia <- grepl(":CCImportance$", ta$term)
+  ta$p_holm <- NA_real_
+  ta$p_holm[ia] <- p.adjust(ta$p_raw[ia], method = "holm")
+  community_tables[[paste(label, "aggregate")]] <- ta
+
+  mm <- model_for(y, rhs = rhs_add)
+  tm <- hc1_table(mm, "Separate community importance covariates", label)
+  im <- tm$term %in% community_vars
+  tm$p_holm <- NA_real_
+  tm$p_holm[im] <- p.adjust(tm$p_raw[im], method = "holm")
+  community_tables[[paste(label, "additive")]] <- tm
+
+  mi <- model_for(y, rhs = "Condition_Frame * (CCImportance_Family + CCImportance_Neighbors + CCImportance_ShoppingPlaces)")
+  ti <- hc1_table(mi, "Frame x focal community referents", label)
+  ii <- grepl(":CCImportance_", ti$term)
+  ti$p_holm <- NA_real_
+  ti$p_holm[ii] <- p.adjust(ti$p_raw[ii], method = "holm")
+  community_tables[[paste(label, "specific interactions")]] <- ti
+}
+community <- bind_rows(community_tables)
+write_table(community, "table_community_norms.csv")
+```
+
+## 3.3: H3 Locus of Control Moderation (Non-Exploratory; Table C.10, Figure 3a)
+
+```{r h3 locus of control}
+menvctl <- model_for("Change_Willing", rhs = "Condition_Frame * Control_Environ")
+menvctlb <- model_for("Change_Able", rhs = "Condition_Frame * Control_Environ")
+menvctlc <- model_for("Change_Likely", rhs = "Condition_Frame * Control_Environ")
+menvctld <- model_for("Commit", rhs = "Condition_Frame * Control_Environ")
+
+show_tab(menvctl, menvctlb, menvctlc, menvctld, holm_pattern = ":Control_Environ$")
+
+
+locus <- bind_rows(lapply(names(outcomes), function(label) {
+  m <- list(willingness = menvctl, ability = menvctlb, likelihood = menvctlc, commitment = menvctld)[[label]]
+  tab <- hc1_table(m, "Frame x locus of control", label)
+  ix <- grepl(":Control_Environ$", tab$term)
+  tab$p_holm <- NA_real_
+  tab$p_holm[ix] <- p.adjust(tab$p_raw[ix], method = "holm")
+  tab
+}))
+write_table(locus, "table_locus_of_control.csv")
+locus %>%
+  filter(grepl(":Control_Environ$", term), outcome == "ability") %>%
+  transmute(term, estimate = round(estimate, 3), p_raw = round(p_raw, 4), p_holm = round(p_holm, 4)) %>%
+  kable()
+```
+
+## 3.4: Exploratory Structural Equation Model (Appendix D: Table D.2, Figure D.1)
+
+```{r sem mediation}
+if (tolower(Sys.getenv("ENVFRAMING_RUN_SEM", "true")) %in% c("true", "1", "yes")) {
+  status <- system2(file.path(R.home("bin"), "Rscript"), c(
+    "-e",
+    shQuote(paste0(
+      "rmarkdown::render(",
+      '"', here::here("scripts", "04b_sem.Rmd"), '", ',
+      'output_file = "04b_sem.html", ',
+      'output_dir = "', here::here("results"), '", ',
+      "envir = new.env(parent = globalenv()), quiet = TRUE)"
+    ))
+  ))
+  if (status != 0) stop("04b_sem.Rmd failed to render.")
+  cat("Rendered results/04b_sem.html\n")
+}
+```
+
+## 3.5: Exploratory Who Responded — Income (Table D.3, Figure 3b), Political Orientation & Heavy Users (Table D.4, Figure 4, Figure D.2)
+
+```{r exploratory income and heavy users}
+
+minc <- model_for("Change_Willing", rhs = "Condition_Frame * Income")
+mincb <- model_for("Change_Able", rhs = "Condition_Frame * Income")
+mincc <- model_for("Change_Likely", rhs = "Condition_Frame * Income")
+mincd <- model_for("Commit", rhs = "Condition_Frame * Income")
+show_tab(minc, mincb, mincc, mincd)
+
+income <- bind_rows(lapply(names(outcomes), function(label) {
+  m <- list(willingness = minc, ability = mincb, likelihood = mincc, commitment = mincd)[[label]]
+  tab <- hc1_table(m, "Frame x income", label)
+  ix <- grepl(":Income$", tab$term)
+  tab$p_holm <- NA_real_
+  tab$p_holm[ix] <- p.adjust(tab$p_raw[ix], method = "holm")
+  tab
+}))
+income_main <- income$term == "Income"
+income$p_holm[income_main] <- p.adjust(income$p_raw[income_main], method = "holm")
+write_table(income, "table_income_moderation.csv")
+
+# Exploratory pooled-frame income & heaviest-third checks (Section 3.5)
+# amount, amount_pct and third are built in 01_cleaning.Rmd
+d_inc <- d %>%
+  mutate(
+    behavior = factor(Condition),
+    any_frame = as.integer(Condition_Frame != "Control"),
+    heaviest = as.integer(third == "Heaviest")
+  )
+
+m_any_inc <- glm(Commit ~ any_frame * Income, data = filter(d_inc, !is.na(Income)), family = binomial)
+cat("any_frame * Income (exploratory uncorrected):\n")
+print(round(coeftest(m_any_inc, vcov. = vcovHC(m_any_inc, type = "HC1")), 4))
+
+m_heaviest_bin <- glm(Commit ~ any_frame * heaviest + behavior, data = filter(d_inc, !is.na(heaviest)), family = binomial)
+cat("\nany_frame * (third == 'Heaviest') + behavior (exploratory uncorrected):\n")
+print(round(coeftest(m_heaviest_bin, vcov. = vcovHC(m_heaviest_bin, type = "HC1")), 4))
+
+# Control vs. framed commitment across income bands & behavior-volume thirds (Section 3.5)
+d_inc %>%
+  filter(!is.na(Income)) %>%
+  mutate(group = if_else(any_frame == 1L, "Any frame", "Control")) %>%
+  group_by(group, Income) %>%
+  summarise(n = n(), pct_commit = round(100 * mean(Commit), 1), .groups = "drop") %>%
+  pivot_wider(names_from = group, values_from = c(n, pct_commit)) %>%
+  kable(caption = "Exploratory commitment rate (%) by income band: Control vs. Any frame")
+
+d_inc %>%
+  filter(!is.na(third)) %>%
+  mutate(group = if_else(any_frame == 1L, "Any frame", "Control")) %>%
+  group_by(group, third) %>%
+  summarise(n = n(), pct_commit = round(100 * mean(Commit), 1), .groups = "drop") %>%
+  kable(caption = "Exploratory commitment rate (%) by behavior-volume third: Control vs. Any frame")
+
+# By focal behavior in heaviest third (Figure D.2b: Driving & Meat)
+d_act_third <- d_inc %>%
+  filter(!is.na(third)) %>%
+  mutate(group = factor(if_else(any_frame == 1L, "Any frame", "Control"), levels = c("Control", "Any frame")))
+m_act_third <- glm(Commit ~ group * third * behavior, data = d_act_third, family = binomial)
+emmeans(m_act_third, ~ group, by = c("behavior", "third"),
+        vcov. = vcovHC(m_act_third, type = "HC1"), regrid = "response") %>%
+  contrast("trt.vs.ctrl", adjust = "none") %>%
+  summary(infer = TRUE) %>%
+  as_tibble() %>%
+  filter(third == "Heaviest", !is.na(estimate)) %>%
+  transmute(behavior, diff_pp = round(estimate * 100, 1), p_raw = round(p.value, 4)) %>%
+  kable(caption = "Exploratory heaviest-third effect (Any frame - Control, pp) by focal behavior")
+
+# Exploratory Political Orientation sensitivity check
+mpol <- model_for("Change_Willing", rhs = "Condition_Frame * Political")
+mpolb <- model_for("Change_Able", rhs = "Condition_Frame * Political")
+mpolc <- model_for("Change_Likely", rhs = "Condition_Frame * Political")
+mpold <- model_for("Commit", rhs = "Condition_Frame * Political")
+show_tab(mpol, mpolb, mpolc, mpold)
+
+
+```
+
+Multiplicity Audit Index & Figure Pipeline
+
+```{r multiplicity index and figures, include=FALSE}
+all_adjusted <- bind_rows(
+  h1 %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett),
+  pooled %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_),
+  community %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_),
+  locus %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_),
+  focal %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_),
+  meat_tables %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_),
+  robustness %>% transmute(section, outcome, term = paste(specification, term), p_raw, p_holm, p_dunnett = NA_real_),
+  income %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_),
+  adjusted_h1 %>% transmute(section, outcome, term, p_raw, p_holm, p_dunnett = NA_real_)
+)
+write_table(all_adjusted, "table_all_multiplicity_tests.csv")
+cat("Total regression tests indexed in table_all_multiplicity_tests.csv:", nrow(all_adjusted), "\n")
+
+if (tolower(Sys.getenv("ENVFRAMING_RUN_FIGS", "false")) %in% c("true", "1", "yes")) {
+  status <- system2(file.path(R.home("bin"), "Rscript"), c(
+    "-e",
+    shQuote(paste0(
+      "rmarkdown::render(",
+      '"', here::here("scripts", "03_figures.Rmd"), '", ',
+      'output_file = "03_figures.html", ',
+      'output_dir = "', here::here("scripts"), '", ',
+      "envir = new.env(parent = globalenv()), quiet = TRUE)"
+    ))
+  ))
+  if (status != 0) stop("03_figures.Rmd failed to render.")
+}
+```

@@ -1,0 +1,29 @@
+"outcome","comparison","scale","estimate","lo","hi","df1","df2","p_raw","p_holm"
+"willingness","Omnibus 3x2 interaction","wald_F",7.69043696363706,,,2,1309,0.000478140412555002,
+"willingness","American Comparison: Equivalencies - Numbers","likert_diff",0.195125462772523,-0.06030539487353,0.450556320418576,,,0.134214334872216,0.144281299230238
+"willingness","Collective Impact: Equivalencies - Numbers","likert_diff",0.251141552511407,-0.0226197174835715,0.524902822506386,,,0.0721406496151189,0.144281299230238
+"willingness","Individual Impact: Equivalencies - Numbers","likert_diff",-0.416408896744737,-0.676056108188177,-0.156761685301297,,,0.00169134778173281,0.00507404334519844
+"willingness","Group-based (combined): Equivalencies - Numbers","likert_diff",0.223133507641965,0.035923628103613,0.410343387180317,,,0.0195256255248905,
+"willingness","Difference: Group-based - Individual","likert_diff",0.639542404386702,0.319442086662527,0.959642722110877,,,0.0000933144533730138,
+"willingness","Difference: American Comparison - Collective Impact","likert_diff",-0.0560160897388844,-0.430435848815601,0.318403669337832,,,0.76918871163079,
+"ability","Omnibus 3x2 interaction","wald_F",2.61235189027289,,,2,1309,0.0737442473058301,
+"ability","American Comparison: Equivalencies - Numbers","likert_diff",0.113615795968738,-0.157254063713316,0.384485655650793,,,0.410735415104885,0.821470830209771
+"ability","Collective Impact: Equivalencies - Numbers","likert_diff",0.0273972602739669,-0.253500706164223,0.308295226712157,,,0.84828799708246,0.84828799708246
+"ability","Individual Impact: Equivalencies - Numbers","likert_diff",-0.31155440523536,-0.584377366875994,-0.0387314435947275,,,0.0252398126346863,0.075719437904059
+"ability","Group-based (combined): Equivalencies - Numbers","likert_diff",0.0705065281213526,-0.124605073553997,0.265618129796703,,,0.478501525031072,
+"ability","Difference: Group-based - Individual","likert_diff",0.382060933356713,0.0466493868847921,0.717472479828634,,,0.0256102662173089,
+"ability","Difference: American Comparison - Collective Impact","likert_diff",0.0862185356947713,-0.304004667655941,0.476441739045484,,,0.664760470521406,
+"likelihood","Omnibus 3x2 interaction","wald_F",4.13548410099518,,,2,1309,0.016204378967625,
+"likelihood","American Comparison: Equivalencies - Numbers","likert_diff",0.26016042780749,-0.000848223099294221,0.521169078714274,,,0.0507480897989983,0.152244269396995
+"likelihood","Collective Impact: Equivalencies - Numbers","likert_diff",0.168949771689492,-0.0988135773808894,0.436713120759874,,,0.216006025052015,0.216006025052015
+"likelihood","Individual Impact: Equivalencies - Numbers","likert_diff",-0.247774761694343,-0.508303115145196,0.0127535917565103,,,0.0623008093425075,0.152244269396995
+"likelihood","Group-based (combined): Equivalencies - Numbers","likert_diff",0.214555099748491,0.0275907134649253,0.401519486032057,,,0.0245330228949603,
+"likelihood","Difference: Group-based - Individual","likert_diff",0.462329861442834,0.141657591531321,0.783002131354347,,,0.00474948816940701,
+"likelihood","Difference: American Comparison - Collective Impact","likert_diff",0.0912106561179975,-0.282718116449147,0.465139428685142,,,0.632355005666156,
+"commitment","Omnibus 3x2 interaction","wald_F",5.06146009968575,,,2,1309,0.00646088183577649,
+"commitment","American Comparison: Equivalencies - Numbers","pp",10.6869600987244,1.46550057315475,19.9084196242941,,,0.0231199298300076,0.069359789490023
+"commitment","Collective Impact: Equivalencies - Numbers","pp",4.56621004566205,-4.64436909145416,13.7767891827783,,,0.331216701619879,0.331216701619879
+"commitment","Individual Impact: Equivalencies - Numbers","pp",-9.98884750541528,-19.1099222809041,-0.867772729926453,,,0.0318384011089636,0.069359789490023
+"commitment","Group-based (combined): Equivalencies - Numbers","pp",7.62658507219323,1.10987417207659,14.1432959723099,,,0.0218037478409549,
+"commitment","Difference: Group-based - Individual","pp",17.6154325776085,6.40554738570052,28.8253177695165,,,0.00207052245009402,
+"commitment","Difference: American Comparison - Collective Impact","pp",6.12075005306237,-6.9126717471712,19.1541718532959,,,0.357344200402884,

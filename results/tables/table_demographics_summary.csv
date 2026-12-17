@@ -1,0 +1,33 @@
+"variable","level","n","pct"
+"Age","18-24 years old",53,3.46178967994775
+"Age","25-34 years old",409,26.7145656433703
+"Age","35-44 years old",476,31.0907903331156
+"Age","45-54 years old",308,20.1175702155454
+"Age","55-64 years old",195,12.7367733507511
+"Age","65+ years old",90,5.87851077726976
+"Gender","Female",755,49.3141737426519
+"Gender","Male",755,49.3141737426519
+"Gender","Other",21,1.37165251469628
+"Race","Asian",103,6.72762900065317
+"Race","Black",162,10.5813193990856
+"Race","Hispanic/Latino/a",49,3.20052253429131
+"Race","Multi-racial",85,5.55192684519922
+"Race","Native American/American Indian",6,0.391900718484651
+"Race","Native Hawaiian or Other Pacific Islander",3,0.195950359242325
+"Race","Other",4,0.261267145656434
+"Race","Prefer not to say",11,0.718484650555193
+"Race","White",1108,72.3709993468321
+"Education","Associates degree",196,12.7687296416938
+"Education","Bachelor’s degree",642,41.8241042345277
+"Education","Graduate degree",277,18.0456026058632
+"Education","High school diploma",156,10.1628664495114
+"Education","Some college",246,16.0260586319218
+"Education","Some high school",4,0.260586319218241
+"Education",,14,0.912052117263844
+"Income","$100,000-$149,999",201,13.0944625407166
+"Income","$150,000 or more",117,7.62214983713355
+"Income","$25,000-$49,999",372,24.2345276872964
+"Income","$50,000-$74,999",340,22.1498371335505
+"Income","$75,000-$99,999",279,18.1758957654723
+"Income","Less than $25,000",188,12.2475570032573
+"Income",,38,2.47557003257329

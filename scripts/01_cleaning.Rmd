@@ -1,0 +1,463 @@
+---
+title: "01. Environmental Framing: Data Cleaning"
+author: "Shaye"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+    code_folding: show
+    toc: true
+    toc_float: true
+---
+
+# Overview
+
+Rebuilds the analytic dataset `df_trim` ($N = 1,535$) from the private Qualtrics export (`df.RData`), applies preregistered exclusions, recodes demographics and psychological measures, attaches variable labels, and runs an integrity check against any locally archived workspace (`.RData`).
+
+```{r setup, include=FALSE}
+rm(list = ls())
+options(scipen = 1, digits = 4)
+
+local({
+  target <- "scripts/01_cleaning.Rmd"
+  p <- tryCatch(as.character(knitr::current_input(dir = TRUE)), error = function(e) character(0))
+  if (length(p) != 1L || !nzchar(p) || basename(p) != basename(target)) {
+    p <- tryCatch(as.character(rstudioapi::getSourceEditorContext()$path), error = function(e) character(0))
+  }
+  if (length(p) != 1L || !nzchar(p) || basename(p) != basename(target)) {
+    p <- tryCatch(as.character(rstudioapi::getActiveDocumentContext()$path), error = function(e) character(0))
+  }
+  if (length(p) == 1L && nzchar(p) && file.exists(p) && basename(p) == basename(target)) {
+    setwd(dirname(normalizePath(p, mustWork = FALSE)))
+  }
+  here::i_am(target)
+})
+
+knitr::opts_knit$set(root.dir = here::here())
+
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  comment = ""
+)
+
+# Package versions pinned to CRAN as of 2026-12-10
+Sys.setenv(TAR = "internal") # groundhog cannot unpack into "~" with system tar
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+pacman::p_load(groundhog)
+suppressPackageStartupMessages({
+  groundhog.library(c("dplyr", "tidyr", "forcats", "Hmisc", "psych", "data.table", "here"), "2026-12-10")
+})
+```
+
+# Load Private Source Data
+
+The participant-level Qualtrics export (`df.RData`) is not tracked in GitHub and is shared on request under Duke University IRB Protocol `#2023-0119`. Place `df.RData` in `data/private/df.RData` (or `data/processed/df.RData`), or set `ENVFRAMING_RDATA` to its path.
+
+```{r load data}
+private_data <- Sys.getenv("ENVFRAMING_RDATA", unset = "")
+input_candidates <- c(
+  private_data,
+  here::here("data", "private", "df.RData"),
+  here::here("data", "processed", "df.RData")
+)
+input_candidates <- input_candidates[nzchar(input_candidates)]
+input_file <- input_candidates[file.exists(input_candidates)][1]
+
+if (is.na(input_file) || !length(input_file)) {
+  stop(
+    "Could not find private source df.RData. Request data access (IRB #2023-0119) ",
+    "and place df.RData at data/private/df.RData (or set ENVFRAMING_RDATA)."
+  )
+}
+
+source_env <- new.env(parent = emptyenv())
+load(input_file, envir = source_env)
+if (!exists("df", envir = source_env, inherits = FALSE)) {
+  stop("The source RData must contain an object named `df`.")
+}
+raw_df <- source_env$df
+raw_n <- nrow(raw_df)
+cat("Raw rows in source df.RData:", raw_n, "\n")
+```
+
+# Exclusions & Identifier Removal
+
+Remove Qualtrics previews/testers and drop participant identifiers before demographic and experimental recoding.
+
+```{r filter previews}
+df <- raw_df %>%
+  dplyr::filter(DistributionChannel != "preview",
+                workerId != "", workerId != "A_WORKER_ID") %>%
+  dplyr::select(-any_of(c(
+    "EndDate", "IPAddress", "RecipientLastName", "RecipientFirstName",
+    "RecipientEmail", "ExternalReference", "LocationLatitude", "LocationLongitude",
+    "UserLanguage", "Q_RelevantIDDuplicateScore", "Q_RelevantIDFraudScore",
+    "Q_RelevantIDLastStartDate", "assignmentId", "hitId", "City", "State"
+  )))
+
+valid_n <- nrow(df)
+worst_cols <- grep("^Worst", names(df), value = TRUE)
+if (!length(worst_cols)) stop("No Worst* assignment fields were found in the source data.")
+worst_flags <- vapply(df[worst_cols], function(x) !is.na(x) & as.character(x) == "1", logical(nrow(df)))
+assigned_n <- sum(rowSums(worst_flags) > 0)
+
+cat("Valid non-preview completes:", valid_n, "\n")
+cat("No eligible focal behavior (dropped before condition assignment):", valid_n - assigned_n, "\n")
+cat("Assigned to focal behavior:", assigned_n, "\n")
+```
+
+# Sample Accounting for the Manuscript
+
+Counts reported in Section 2.1 (exclusions) and the response to Reviewer 1, Comment 9.
+
+```{r power analysis}
+# A priori power: each frame vs control, two sided t test, d = 0.25, alpha = .05, power = .80
+pw <- power.t.test(delta = 0.25, sd = 1, sig.level = 0.05, power = 0.80)
+cat("Per arm:", ceiling(pw$n), " Seven arms:", 7 * ceiling(pw$n), "\n")
+
+# Target of 1,780 = 1,771 rounded up (about 254 per arm); power at that target
+power.t.test(n = 1780 / 7, delta = 0.25, sd = 1, sig.level = 0.05)$power
+```
+
+```{r exclusion counts}
+# Exclusions in the manuscript's order: under 50% complete, then no eligible focal behavior, then duplicates.
+# The 256 above also counts 13 early dropouts who never reached assignment.
+excl <- df %>%
+  mutate(step = case_when(
+    Progress < 50 ~ "Completed less than 50%",
+    is.na(Condition) | Condition == "None" ~ "No eligible focal behavior",
+    !is.na(Q_RelevantIDDuplicate) ~ "Duplicate respondent",
+    TRUE ~ "Kept"))
+
+count(excl, step)
+
+# Why no focal behavior: composting answer (4-6 = at least half the time, 9 = not available)
+excl %>%
+  filter(step == "No eligible focal behavior") %>%
+  count(compost = case_when(
+    Compost_Likert %in% 4:6 ~ "Composts at least half the time",
+    Compost_Likert %in% 9 ~ "Composting not available",
+    TRUE ~ "Other"))
+```
+
+# Recode Demographics
+
+Matches the original analysis script (`recode demographics` chunk), using explicit column names so cleaning does not depend on Qualtrics column order. Note that `Age` was measured in six ordered age brackets (`18-24 years old` through `65+ years old`).
+
+```{r recode demographics}
+required <- c("RaceEthn_1", "RaceEthn_2", "RaceEthn_3", "RaceEthn_4", "RaceEthn_5",
+              "RaceEthn_6", "RaceEthn_7", "RaceEthn_8", "Age", "Gender", "Income",
+              "Education", "Political", "Progress", "Q_RelevantIDDuplicate")
+missing_required <- setdiff(required, names(df))
+if (length(missing_required)) {
+  stop("Missing required source fields: ", paste(missing_required, collapse = ", "))
+}
+
+df_trim <- df %>%
+  dplyr::mutate(
+    white = RaceEthn_6 %in% 1,
+    black = RaceEthn_1 %in% 1,
+    hisp = RaceEthn_2 %in% 1,
+    native = RaceEthn_3 %in% 1,
+    asian = RaceEthn_4 %in% 1,
+    pacific = RaceEthn_5 %in% 1,
+    race_other = RaceEthn_7 %in% 1,
+    prefer_not_say = RaceEthn_8 %in% 1,
+    race_n = white + black + hisp + native + asian + pacific + race_other,
+    race_multi = race_n > 1,
+    white1 = white & !race_multi,
+    black1 = black & !race_multi,
+    hisp1 = hisp & !race_multi,
+    native1 = native & !race_multi,
+    asian1 = asian & !race_multi,
+    pacific1 = pacific & !race_multi,
+    race_other1 = race_other & !race_multi,
+    Race = case_when(
+      white1 ~ "White",
+      black1 ~ "Black",
+      hisp1 ~ "Hispanic/Latino/a",
+      native1 ~ "Native American/American Indian",
+      asian1 ~ "Asian",
+      pacific1 ~ "Native Hawaiian or Other Pacific Islander",
+      race_other1 ~ "Other",
+      race_multi ~ "Multi-racial",
+      prefer_not_say ~ "Prefer not to say",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  dplyr::select(-any_of(c(
+    "white", "black", "hisp", "native", "asian", "pacific", "race_other",
+    "prefer_not_say", "race_n", "race_multi", "white1", "black1", "hisp1",
+    "native1", "asian1", "pacific1", "race_other1",
+    "RaceEthn_6", "RaceEthn_7", "RaceEthn_8"
+  ))) %>%
+  dplyr::mutate(
+    Race = relevel(factor(Race), ref = "White"),
+    Age = factor(
+      Age, levels = c(2, 3, 4, 5, 6, 7),
+      labels = c("18-24 years old", "25-34 years old", "35-44 years old",
+                 "45-54 years old", "55-64 years old", "65+ years old")
+    ),
+    GenderClean = case_when(
+      Gender == 1 ~ "Male",
+      Gender == 2 ~ "Female",
+      !is.na(Gender) ~ "Other",
+      TRUE ~ NA_character_
+    ),
+    IncomeClean = factor(
+      Income, levels = 1:7,
+      labels = c("Less than $25,000", "$25,000-$49,999", "$50,000-$74,999",
+                 "$75,000-$99,999", "$100,000-$149,999", "$150,000 or more", NA)
+    ) %>% droplevels(),
+    EducationClean = factor(
+      Education, levels = 1:7,
+      labels = c("Some high school", "High school diploma", "Some college",
+                 "Associates degree", "Bachelor’s degree", "Graduate degree", NA)
+    ) %>% droplevels(),
+    PolOrientation = case_when(
+      Political <= 3 ~ "Liberal",
+      Political >= 5 ~ "Conservative",
+      Political == 4 ~ "Moderate",
+      TRUE ~ NA_character_
+    ),
+    Income = if_else(Income == 7, NA_real_, as.numeric(Income))
+  )
+
+summary(df_trim$Race)
+summary(df_trim$Age)
+table(df_trim$GenderClean, useNA = "always")
+```
+
+# Unite Intervention Columns & Recode Scales
+
+Combines behavior-specific outcome columns (`Change_*`, `Commit_*`, `Resources_*`), extracts randomized treatment assignment (`Condition_Frame`, `Condition_Ref`, `Condition_Num`), recodes Likert/binary scales, builds `CCImportance` and `CCThreat` composites, and applies the remaining completeness and duplicate exclusions.
+
+```{r unite and recode}
+df_trim <- df_trim %>%
+  unite("Change_Willing", c(starts_with("Change_") & ends_with("_1")),
+        sep = ",", remove = TRUE, na.rm = TRUE) %>%
+  unite("Change_Able", starts_with("Change_") & ends_with("_2"),
+        sep = ",", remove = TRUE, na.rm = TRUE) %>%
+  unite("Change_Likely", starts_with("Change_") & ends_with("_3"),
+        sep = ",", remove = TRUE, na.rm = TRUE) %>%
+  unite("Commit", starts_with("Commit_"), sep = ",", remove = TRUE, na.rm = TRUE) %>%
+  unite("Resources", starts_with("Resources_"), sep = ",", remove = TRUE, na.rm = TRUE) %>%
+  pivot_longer(cols = starts_with("Worst"), values_to = "Condition_Frame") %>%
+  filter(Condition_Frame == 1) %>%
+  dplyr::mutate(
+    Condition_Frame = case_when(
+      grepl("T1", name) ~ "Individual + Numbers",
+      grepl("T2", name) ~ "Individual + Equivalencies",
+      grepl("T3", name) ~ "Collective + Numbers",
+      grepl("T4", name) ~ "Collective + Equivalencies",
+      grepl("T5", name) ~ "American Comparison + Numbers",
+      grepl("T6", name) ~ "American Comparison + Equivalencies",
+      grepl("C1", name) ~ "Control",
+      TRUE ~ NA_character_
+    ),
+    Condition_Ref = case_when(
+      grepl("Control", Condition_Frame) ~ "Control",
+      grepl("Individual", Condition_Frame) ~ "Individual Impact",
+      grepl("Collective", Condition_Frame) ~ "Collective Impact",
+      grepl("American", Condition_Frame) ~ "American Comparison",
+      TRUE ~ NA_character_
+    ),
+    Condition_Num = case_when(
+      grepl("Control", Condition_Frame) ~ "Control",
+      grepl("Numbers", Condition_Frame) ~ "Numbers",
+      grepl("Equivalencies", Condition_Frame) ~ "Equivalencies",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  dplyr::select(-name) %>%
+  dplyr::mutate(
+    Condition_Frame = relevel(factor(Condition_Frame), ref = "Control"),
+    Condition_Ref = relevel(factor(Condition_Ref), ref = "Control"),
+    Condition_Num = relevel(factor(Condition_Num), ref = "Control"),
+    Condition = factor(Condition),
+    Race = relevel(Race, ref = "White"),
+    across(c(Change_Willing, Change_Able, Change_Likely), ~ case_when(
+      as.character(.) == "14" ~ 1, as.character(.) == "15" ~ 2,
+      as.character(.) == "16" ~ 3, as.character(.) == "17" ~ 4,
+      as.character(.) == "18" ~ 5,
+      TRUE ~ suppressWarnings(as.numeric(as.character(.)))
+    )),
+    Commit = case_when(
+      suppressWarnings(as.numeric(Commit)) %in% c(1, 21) ~ 1,
+      suppressWarnings(as.numeric(Commit)) %in% c(2, 22) ~ 0,
+      TRUE ~ NA_real_
+    ),
+    Resources = case_when(
+      suppressWarnings(as.numeric(Resources)) %in% c(1, 21) ~ 1,
+      suppressWarnings(as.numeric(Resources)) %in% c(2, 22) ~ 0,
+      TRUE ~ NA_real_
+    ),
+    Self_ClimateChange = dplyr::recode(as.numeric(Self_ClimateChange),
+                                       `7` = 1, `8` = 2, `9` = 3, `10` = 4, `11` = 5),
+    Control_Environ = dplyr::recode(as.numeric(Control_Environ),
+                                    `24` = 1, `25` = 2, `26` = 3, `27` = 4, `28` = 5),
+    across(starts_with("ClimateChange_Import_"), ~ dplyr::recode(as.numeric(.),
+      `6` = 1, `7` = 2, `8` = 3, `9` = 4, `10` = 5)),
+    across(c(Global_Threat, National_Threat, Local_Threat, Generations_Threat), ~ dplyr::recode(as.numeric(.),
+      `9` = 1, `10` = 2, `11` = 3, `12` = 4, `13` = 5))
+  ) %>%
+  rowwise() %>%
+  dplyr::mutate(
+    CCImportance = if (all(is.na(c_across(starts_with("ClimateChange_Import_"))))) NA_real_
+                   else mean(c_across(starts_with("ClimateChange_Import_")), na.rm = TRUE),
+    CCThreat = if (all(is.na(c_across(c(Global_Threat, National_Threat, Local_Threat, Generations_Threat))))) NA_real_
+               else mean(c_across(c(Global_Threat, National_Threat, Local_Threat, Generations_Threat)), na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  dplyr::rename(
+    CCImportance_Celebrities = ClimateChange_Import_1,
+    CCImportance_Neighbors = ClimateChange_Import_2,
+    CCImportance_Family = ClimateChange_Import_3,
+    CCImportance_Coworkers = ClimateChange_Import_4,
+    CCImportance_Workplace = ClimateChange_Import_5,
+    CCImportance_ShoppingPlaces = ClimateChange_Import_6
+  )
+
+low_progress_n <- sum(df_trim$Progress < 50, na.rm = TRUE)
+dup_n <- sum(!is.na(df_trim$Q_RelevantIDDuplicate))
+cat("Excluded among assigned for Progress < 50:", low_progress_n, "\n")
+cat("Excluded among assigned for RelevantIDDuplicate:", dup_n, "\n")
+
+df_trim <- df_trim %>%
+  dplyr::filter(Progress >= 50, is.na(Q_RelevantIDDuplicate)) %>%
+  dplyr::select(-starts_with("ResourcesDet_"))
+
+if (!nrow(df_trim)) stop("Cleaning returned zero rows; verify source-file versions.")
+
+Hmisc::label(df_trim$Condition) <- "Worst Behavior"
+Hmisc::label(df_trim$Condition_Frame) <- "Condition"
+Hmisc::label(df_trim$Self_ClimateChange) <- "Climate Change Importance"
+Hmisc::label(df_trim$Control_Environ) <- "Future Environment Control"
+Hmisc::label(df_trim$GenderClean) <- "Gender"
+Hmisc::label(df_trim$Political) <- "Political Orientation"
+Hmisc::label(df_trim$EducationClean) <- "Education"
+```
+
+# Driving Overlap
+
+Drivers who also qualified for a behavior checked later in the assignment order (Section 2.2).
+
+```{r driving overlap}
+# Showers: Water_Likert 4-5 (always, most of the time). Composting: Compost_Likert 7-8 (rarely, never).
+# Showers come before composting, so drivers who qualified for both count as showers.
+df_trim %>%
+  filter(Condition == "Driving") %>%
+  summarise(
+    n = n(),
+    later = sum(Water_Likert %in% 4:5 | Compost_Likert %in% 7:8),
+    pct_later = round(100 * later / n),
+    showers = sum(Water_Likert %in% 4:5),
+    compost = sum(!Water_Likert %in% 4:5 & Compost_Likert %in% 7:8))
+
+# Kept count must match the final sample
+stopifnot(sum(excl$step == "Kept") == nrow(df_trim))
+```
+
+# Amount of Focal Behavior, Thirds & Outlier Check
+
+```{r amount of focal behavior}
+# Used in 02, 03, 05a and 06. Higher always means more emissions:
+# Meat = servings per week, Driving = miles per week, Water = minutes per shower,
+# Compost = share NOT composted
+df_trim <- df_trim %>%
+  mutate(amount = case_when(
+    Condition == "Meat"    ~ Meat_Servings,
+    Condition == "Driving" ~ Drive_miles,
+    Condition == "Water"   ~ Water_Time,
+    Condition == "Compost" ~ 1 - Compost_Volume)) %>%
+  group_by(Condition) %>%
+  mutate(
+    # percentile rank within behavior (ties share the middle rank)
+    amount_pct = (rank(amount, ties.method = "average", na.last = "keep") - 0.5) / sum(!is.na(amount)),
+    # extreme value: more than 3 IQRs above the third quartile. Flagged, not excluded
+    amount_outlier = Condition != "Compost" &
+      amount > quantile(amount, .75, na.rm = TRUE) + 3 * IQR(amount, na.rm = TRUE)) %>%
+  ungroup() %>%
+  mutate(third = cut(amount_pct, c(-Inf, 1 / 3, 2 / 3, Inf), labels = c("Lightest", "Middle", "Heaviest")))
+```
+
+```{r outlier check}
+# Outliers in the open ended amounts
+df_trim %>%
+  filter(Condition != "Compost") %>%
+  group_by(behavior = as.character(Condition)) %>%
+  summarise(n = n(), median = median(amount), q3 = quantile(amount, .75),
+            cutoff = quantile(amount, .75) + 3 * IQR(amount),
+            max = max(amount), n_outlier = sum(amount_outlier))
+
+# Compost is a 5 point scale: percent giving each share composted
+df_trim %>%
+  filter(Condition == "Compost") %>%
+  count(Compost_Volume) %>%
+  mutate(pct = round(100 * n / sum(n), 1))
+```
+
+# Summary Checks & Save Cleaned Dataset
+
+```{r summaries and save}
+summary_fun <- function(x) {
+  n <- sum(!is.na(x))
+  mean_val <- as.numeric(mean(x, na.rm = TRUE))
+  sd_val <- as.numeric(sd(x, na.rm = TRUE))
+  se_val <- as.numeric(sd_val / sqrt(n))
+  data.frame(mean = mean_val, sd = sd_val, se = se_val,
+             n = n, CI_lower = mean_val - 1.96 * se_val,
+             CI_upper = mean_val + 1.96 * se_val)
+}
+
+t.main <- as.data.table(aggregate(cbind(Change_Willing, Change_Able, Change_Likely, Commit, Resources) ~ Condition_Frame,
+                                  data = df_trim, FUN = summary_fun)) %>%
+  unnest(cols = everything())
+print(t.main)
+
+outcomecor <- cor(as.data.frame(df_trim %>%
+                                  dplyr::select(Change_Willing, Change_Able, Change_Likely, Commit)),
+                  use = "complete.obs")
+print(round(outcomecor, 3))
+
+processed_dir <- here::here("data", "processed")
+dir.create(processed_dir, recursive = TRUE, showWarnings = FALSE)
+saveRDS(df_trim, file.path(processed_dir, "df_trim.rds"))
+
+tables_dir <- here::here("results", "tables")
+dir.create(tables_dir, recursive = TRUE, showWarnings = FALSE)
+counts <- data.frame(
+  stage = c("raw source", "valid non-preview responses", "assigned focal behavior", "final analytic sample"),
+  n = c(raw_n, valid_n, assigned_n, nrow(df_trim))
+)
+write.csv(counts, file.path(tables_dir, "cleaning_counts.csv"), row.names = FALSE)
+print(counts)
+```
+
+# Integrity Verification
+
+```{r verify saved frame}
+reference_file <- here::here("data", "processed", ".RData")
+if (file.exists(reference_file)) {
+  reference_env <- new.env(parent = emptyenv())
+  load(reference_file, envir = reference_env)
+  if (exists("df_trim", reference_env, inherits = FALSE)) {
+    reference <- dplyr::ungroup(reference_env$df_trim)
+    check_fields <- intersect(c("Condition", "Condition_Frame", "Change_Willing", "Change_Able",
+                                "Change_Likely", "Commit", "Income", "Control_Environ",
+                                "CCImportance_Family", "CCImportance_Neighbors", "CCImportance_ShoppingPlaces"),
+                              intersect(names(df_trim), names(reference)))
+    same_n <- nrow(df_trim) == nrow(reference)
+    same_rows <- same_n && all(vapply(check_fields, function(nm) {
+      isTRUE(all.equal(as.character(df_trim[[nm]]), as.character(reference[[nm]]), check.attributes = FALSE))
+    }, logical(1)))
+    cat("Saved analysis-frame check:", if (same_rows) "PASS" else "REVIEW",
+        "(N rebuilt =", nrow(df_trim), "; saved N =", nrow(reference),
+        "; fields checked =", length(check_fields), ")\n")
+    if (!same_rows) warning("Rebuilt df_trim differs from processed/.RData; inspect before continuing.")
+  }
+}
+```
