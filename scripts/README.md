@@ -15,7 +15,7 @@ Each script loads its packages with `groundhog` (via `pacman`), pinned to CRAN a
    - Organized in manuscript and supplement flow (`2`, `3.1`–`3.5`, Appendix C & D), retaining formatted `sjPlot::tab_model`, `gtsummary::tbl_summary`, and `Table C.1` EMM tables, exporting CSVs to `results/tables/`, and calling `census_comparison.R`, `04a_supplement_tables.R`, and `04b_sem.Rmd`.
 3. **`03_figures.Rmd`** → [`03_figures.html`](03_figures.html)
    - Generates Figures 1–4, Figure C.1, Figure C.2, and Figure D.2 (`figures/`), using Dunnett-adjusted stars for confirmatory H1 (`fig2`), Holm-adjusted stars for H3 locus of control (`fig3a`), and unadjusted stars for exploratory panels (`fig3b`, `fig4`, `figC2`, `figD2`).
-4. **`04b_sem.Rmd`** → [`../results/04b_sem.html`](../results/04b_sem.html)
+4. **`04b_sem.Rmd`** → [`04b_sem.html`](04b_sem.html)
    - Exploratory DWLS/WLSMV structural equation model (10,000 bootstrap draws, seed 42), outputting `results/TableD2_SEM_revised.docx`, `figures/figD1_sem_mediation.{pdf,png}`, and SEM CSVs with uncorrected exploratory *p*-values.
 5. **`05_synthetic_data.R`** → [`../data/synthetic/`](../data/synthetic/README.md)
    - Authors only (needs the private `df_trim.rds`): builds a synthetic stand-in so readers can run the code.

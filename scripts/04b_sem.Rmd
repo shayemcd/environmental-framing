@@ -14,7 +14,7 @@ Moved out of the original analysis script (section 4b) for the E&B-26-0394
 revision so the 10,000-draw bootstrap is seeded, knit once, and its output kept.
 
 Knit from the project root:
-  Rscript -e 'rmarkdown::render("scripts/04b_sem.Rmd", output_dir = "results")'
+  Rscript -e 'rmarkdown::render("scripts/04b_sem.Rmd", output_dir = "scripts")'
 
 Inference rule: the SEM was not preregistered; it is exploratory. We report the
 raw bootstrap p-values and 95% percentile bootstrap intervals. Holm correction

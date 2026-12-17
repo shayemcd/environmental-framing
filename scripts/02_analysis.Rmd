@@ -711,12 +711,12 @@ if (tolower(Sys.getenv("ENVFRAMING_RUN_SEM", "true")) %in% c("true", "1", "yes")
       "rmarkdown::render(",
       '"', here::here("scripts", "04b_sem.Rmd"), '", ',
       'output_file = "04b_sem.html", ',
-      'output_dir = "', here::here("results"), '", ',
+      'output_dir = "', here::here("scripts"), '", ',
       "envir = new.env(parent = globalenv()), quiet = TRUE)"
     ))
   ))
   if (status != 0) stop("04b_sem.Rmd failed to render.")
-  cat("Rendered results/04b_sem.html\n")
+  cat("Rendered scripts/04b_sem.html\n")
 }
 ```
 
