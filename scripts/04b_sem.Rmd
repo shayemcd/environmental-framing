@@ -471,14 +471,6 @@ pB <- ggplot(ind_plot, aes(x = b, y = Frame, colour = referent)) +
 
 fig <- pA / pB + plot_layout(heights = c(1.55, 1)) +
   plot_annotation(
-    caption = paste0(
-      "Note. Exploratory model (not preregistered); DWLS with ", format(N_BOOT, big.mark = ","),
-      " bootstrap resamples (seed ", SEED, "). Stars use unadjusted bootstrap p-values.\n",
-      "A: only regression paths with p < .05 are drawn; the other four frames' paths to willingness (β = ", n_fmt(min(others)), " to ", n_fmt(max(others)),
-      ") and all frame → ability paths were not. All estimates are in Table D.2.\n",
-      "B: filled = equivalency frames, hollow = raw-number frames; stars = bootstrap p. Right-hand labels: implied change in the share committing,\n",
-      "in percentage points [95% CI], from the control-group rate of ", sprintf("%.1f%%", 100 * p0), "."
-    ),
     theme = theme(plot.caption = element_text(hjust = 0, size = 8.5, colour = "#57606A"))
   )
 fig

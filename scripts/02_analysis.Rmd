@@ -755,6 +755,19 @@ m_any_inc <- glm(Commit ~ any_frame * Income, data = filter(d_inc, !is.na(Income
 cat("any_frame * Income (exploratory uncorrected):\n")
 print(round(coeftest(m_any_inc, vcov. = vcovHC(m_any_inc, type = "HC1")), 4))
 
+# Income slope within each arm (OR per income bracket, HC1); used in the response to R1.6
+income_slopes <- map_dfr(c(Control = 0L, `Any frame` = 1L), .id = "group", function(g) {
+  m <- glm(Commit ~ Income, data = filter(d_inc, any_frame == g, !is.na(Income)), family = binomial)
+  V <- vcovHC(m, type = "HC1")
+  ct <- coeftest(m, vcov. = V)["Income", ]
+  ci <- coefci(m, vcov. = V)["Income", ]
+  tibble(n = nobs(m), OR = exp(ct[[1]]), OR_low = exp(ci[[1]]), OR_high = exp(ci[[2]]), p_raw = ct[[4]])
+})
+write_table(income_slopes, "table_income_slopes_by_arm.csv")
+income_slopes %>%
+  mutate(across(c(OR, OR_low, OR_high), ~ round(.x, 3)), p_raw = round(p_raw, 4)) %>%
+  kable(caption = "Exploratory income slope on commitment within each arm (OR per bracket, HC1, uncorrected)")
+
 m_heaviest_bin <- glm(Commit ~ any_frame * heaviest + behavior, data = filter(d_inc, !is.na(heaviest)), family = binomial)
 cat("\nany_frame * (third == 'Heaviest') + behavior (exploratory uncorrected):\n")
 print(round(coeftest(m_heaviest_bin, vcov. = vcovHC(m_heaviest_bin, type = "HC1")), 4))
